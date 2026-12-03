@@ -1,0 +1,12 @@
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+*.jks
+*.keystore
+node_modules/
+coverage/
+test-results/
+playwright-report/
+.DS_Store

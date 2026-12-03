@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8f6ef">
+  <meta name="description" content="Plan and keep track of a household stockpile, privately and offline.">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.png" type="image/png">
+  <link rel="stylesheet" href="styles.css">
+  <title>Spare Tin</title>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#screen">Skip to content</a>
+  <header class="app-header">
+    <div class="header-inner">
+      <a class="brand" href="#plan" data-tab="plan" aria-label="Spare Tin, Plan">
+        <span class="brand-mark" aria-hidden="true"><span></span></span>
+        <span>Spare Tin</span>
+      </a>
+      <div class="header-tools">
+        <span class="offline-status" id="offline-status" role="status" hidden></span>
+        <button class="icon-button" id="device-settings" type="button" aria-label="Device settings">
+          <span class="symbol" aria-hidden="true">settings</span>
+        </button>
+      </div>
+    </div>
+  </header>
+  <main class="app-main" id="screen" tabindex="-1">
+    <p class="muted">Opening your plan…</p>
+  </main>
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <div class="nav-inner">
+      <a href="#plan" data-tab="plan"><span class="symbol" aria-hidden="true">menu_book</span><span>Plan</span></a>
+      <a href="#stock" data-tab="stock"><span class="symbol" aria-hidden="true">inventory_2</span><span>My stockpile</span></a>
+      <a href="#shopping" data-tab="shopping"><span class="symbol" aria-hidden="true">shopping_basket</span><span>Shopping</span></a>
+    </div>
+  </nav>
+  <dialog class="dialog" id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-header">
+      <h2 id="dialog-title"></h2>
+      <button class="icon-button" id="close-dialog" type="button" aria-label="Close">
+        <span class="symbol" aria-hidden="true">close</span>
+      </button>
+    </div>
+    <div class="dialog-content" id="dialog-content"></div>
+  </dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  <section id="print-plan"></section>
+  <input id="backup-file" type="file" accept=".json,application/json" hidden>
+</body>
+</html>

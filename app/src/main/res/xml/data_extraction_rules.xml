@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!-- A single absent file disables implicit inclusion of the app's other data. -->
+    <cloud-backup>
+        <include domain="file" path="no-automatic-backup" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="no-automatic-backup" />
+    </device-transfer>
+</data-extraction-rules>
