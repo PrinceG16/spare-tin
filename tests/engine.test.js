@@ -519,3 +519,63 @@ test('budget coverage prices separate packs for wet meals without refrigeration'
   assert.equal(estimate.spendPence, 300);
   assert.equal(budgetCoverage(plan, { ...options, budgetPence: 600 }).days, 2);
 });
+
+test('budget coverage derives a limit beyond 90 days from water and saved pack prices', () => {
+  const saved = state({
+    meals: [],
+    offers: [{ id: 'water-two', productId: 'water', packSize: 2000, pricePence: 125 }],
+  });
+  const longPlan = budgetCoverage(saved, { ...options, budgetPence: 37500 });
+  assert.equal(longPlan.days, 102);
+  assert.equal(longPlan.horizon, 102);
+  assert.equal(longPlan.spendPence, 37500);
+  assert.equal(longPlan.purchases[0].packs, 300);
+  assert.equal(longPlan.limitedBy, 'budget');
+  const shorterView = budgetCoverage(saved, { ...options, budgetPence: 37500, horizon: 14 });
+  assert.equal(shorterView.days, 14);
+  assert.equal(shorterView.limitedBy, 'horizon');
+});
+
+test('recorded water remains usable without prices, and a zero shelf price does not imply unlimited packs', () => {
+  const saved = state({ meals: [], batches: [batch('large-water-store', 'water', 606000)] });
+  const noPrices = budgetCoverage(saved, { ...options, budgetPence: 100 });
+  assert.equal(noPrices.days, 101);
+  assert.equal(noPrices.limitedBy, 'unpriced');
+  const nothingToSpend = budgetCoverage(saved, { ...options, budgetPence: 0 });
+  assert.equal(nothingToSpend.days, 101);
+  assert.equal(nothingToSpend.limitedBy, 'budget');
+  const free = budgetCoverage({ ...saved, offers: [
+    { id: 'free-water', productId: 'water', packSize: 2000, pricePence: 0 },
+  ] }, { ...options, budgetPence: 100 });
+  assert.equal(free.days, 101);
+  assert.equal(free.limitedBy, 'free-packs');
+  assert.deepEqual(free.purchases, []);
+  const zeroAllowance = budgetCoverage({ ...saved, settings: { ...saved.settings, waterPerPerson: 0 } }, {
+    ...options, budgetPence: 100,
+  });
+  assert.equal(zeroAllowance.days, null);
+  assert.equal(zeroAllowance.limitedBy, 'water-allowance');
+});
+
+test('an extreme bound is explicitly partial instead of showing an invented natural limit', () => {
+  const saved = state({
+    meals: [],
+    offers: [{ id: 'bulk', productId: 'water', packSize: 6000, pricePence: 1 }],
+  });
+  const estimate = budgetCoverage(saved, { ...options, budgetPence: 100000 });
+  assert.ok(estimate.days > 366);
+  assert.equal(estimate.limitedBy, 'search-limit');
+  assert.ok(estimate.spendPence < estimate.budgetPence);
+});
+
+test('the drinking-water bound leaves room for long joint plans and excludes unaffordable packs', () => {
+  const saved = state({
+    batches: [batch('long-water-store', 'water', 600000), batch('food-store', 'beans', 30000)],
+    offers: [{ id: 'unaffordable-bulk', productId: 'water', packSize: 500000000, pricePence: 100 }],
+  });
+  const estimate = budgetCoverage(saved, { ...options, budgetPence: 99 });
+  assert.equal(estimate.mode, 'joint');
+  assert.equal(estimate.days, 100);
+  assert.equal(estimate.horizon, 100);
+  assert.equal(estimate.spendPence, 0);
+});

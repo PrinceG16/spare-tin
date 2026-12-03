@@ -350,13 +350,13 @@ function roundQuantity(quantity) {
   return Math.ceil(quantity - Number.EPSILON * Math.max(1, quantity) * 4);
 }
 
-export function forecast(state, { today = localToday(), restrictions } = {}) {
+export function forecast(state, { today = localToday(), restrictions, minimumHorizon = 30 } = {}) {
   const settings = state.settings ?? {};
   const selectedRestrictions = restrictions ?? settings.restrictions ?? {};
   const people = positive(settings.people, 0);
   const goalDays = positive(settings.goalDays, 3);
   const cycleDays = positive(settings.cycleDays, 1);
-  const horizon = Math.max(goalDays, 30);
+  const horizon = Math.max(goalDays, minimumHorizon);
   const waterPerPerson = integer(settings.waterPerPerson, 3000);
   const daily = people * waterPerPerson;
   const waterIsSet = people > 0;
@@ -709,6 +709,7 @@ export function shopping(state, {
 }
 
 const PACK_SEARCH_LIMIT = 50_000;
+const BUDGET_DAY_WORK_LIMIT = 3660;
 
 function commonFactor(a, b) {
   while (b) [a, b] = [b, a % b];
@@ -793,10 +794,8 @@ function byQuantity(offers, budget, quantityLimit, step) {
 }
 
 function makePackSearch(offers, budget, maxQuantity) {
-  const available = offers.filter((offer) => offer.pricePence <= budget);
-  const free = available.filter((offer) => offer.pricePence === 0);
-  const choices = free.length ? free : available;
-  if (free.length || choices.length < 2) {
+  const choices = offers.filter((offer) => offer.pricePence <= budget);
+  if (choices.length < 2) {
     return { get: (quantity) => bestSinglePack(choices, quantity, budget), limited: false };
   }
   const single = bestSinglePack(choices, maxQuantity, budget);
@@ -843,6 +842,30 @@ function budgetDemand(plan, days, products, mode) {
   return [...groups.values()];
 }
 
+function budgetDayBound(water, waterOffers, budget, requestedHorizon) {
+  const paid = waterOffers.filter((offer) => offer.pricePence > 0);
+  const affordable = paid.filter((offer) => offer.pricePence <= budget);
+  const funds = BigInt(budget);
+  const affordableWater = affordable.reduce((upper, offer) => {
+    const packSize = BigInt(offer.packSize);
+    const price = BigInt(offer.pricePence);
+    const volume = affordable.length === 1 ? funds / price * packSize : funds * packSize / price;
+    return volume > upper ? volume : upper;
+  }, 0n);
+  // The best unit price supplies an upper bound. Whole-pack search verifies any claimed days.
+  const totalDays = (BigInt(water.stored) + affordableWater) / BigInt(water.daily);
+  const searchLimit = BigInt(BUDGET_DAY_WORK_LIMIT);
+  const hasFreePack = waterOffers.some((offer) => offer.pricePence === 0);
+  if (requestedHorizon && requestedHorizon <= BUDGET_DAY_WORK_LIMIT && BigInt(requestedHorizon) <= totalDays) {
+    return { days: requestedHorizon, limitedBy: 'horizon' };
+  }
+  if (totalDays > searchLimit) return { days: BUDGET_DAY_WORK_LIMIT, limitedBy: 'search-limit' };
+  return {
+    days: Number(totalDays),
+    limitedBy: hasFreePack ? 'free-packs' : paid.length || budget === 0 ? 'budget' : 'unpriced',
+  };
+}
+
 /**
  * Estimate a confirmed number of whole days using recorded stock and saved pack prices.
  * This projects purchases without modifying the household state.
@@ -850,41 +873,53 @@ function budgetDemand(plan, days, products, mode) {
 export function budgetCoverage(state, {
   today = localToday(),
   budgetPence = state.settings?.budgetPence ?? state.budgetPence ?? null,
-  horizon = 30,
+  horizon,
 } = {}) {
   const budget = integer(budgetPence, null);
   if (budget == null) return null;
-  horizon = Math.min(366, positive(horizon, 30));
-  const preview = { ...state, settings: { ...state.settings, goalDays: horizon } };
-  const plan = forecast(preview, { today });
-  const canPlanMeals = knownMealDay(plan.days[0]);
-  const mode = canPlanMeals ? 'joint' : 'water';
-  const result = { days: null, mode, horizon, stockDays: null, spendPence: null, budgetPence: budget, purchases: [], limitedBy: 'stock-check' };
-  if (!plan.water.known) return result;
+  const requestedHorizon = positive(horizon, 0);
+  const project = (days, batches = state.batches) => forecast({
+    ...state, batches, settings: { ...state.settings, goalDays: Math.max(1, days) },
+  }, { today, minimumHorizon: 1 });
+  const firstDay = project(1);
+  const mode = knownMealDay(firstDay.days[0]) ? 'joint' : 'water';
+  const result = {
+    days: null, mode, horizon: requestedHorizon || null, stockDays: null, spendPence: null,
+    budgetPence: budget, purchases: [], limitedBy: 'stock-check',
+  };
+  if (!firstDay.water.known) return result;
+  if (!firstDay.water.daily) return { ...result, limitedBy: 'water-allowance' };
+
+  const offers = list(state.offers).filter((offer) => positive(offer.packSize, 0) && integer(offer.pricePence, -1) >= 0)
+    .sort((a, b) => a.packSize - b.packSize || a.pricePence - b.pricePence || String(a.id).localeCompare(String(b.id)));
+  const bound = budgetDayBound(firstDay.water, offers.filter((offer) => offer.productId === WATER), budget, requestedHorizon);
+  result.horizon = requestedHorizon || bound.days;
+  result.limitedBy = bound.limitedBy;
 
   const coverageOf = (model) => model[mode].coveredDays ?? 0;
-  const stockDays = Math.min(horizon, coverageOf(plan));
+  const plan = bound.days > 1 ? project(bound.days) : firstDay;
+  const stockDays = Math.min(bound.days, coverageOf(plan));
   result.stockDays = stockDays;
   result.days = stockDays;
   result.spendPence = 0;
-  result.limitedBy = 'horizon';
-  if (stockDays === horizon) return result;
+  if (stockDays === bound.days) return result;
 
-  const firstBlocked = mode === 'joint' ? plan.days.slice(0, horizon).findIndex((day) =>
+  const firstBlocked = mode === 'joint' ? plan.days.findIndex((day) =>
     !knownMealDay(day) || day.meals.some((meal) => meal.status === 'unavailable' && !meal.missingPrepWater)) : -1;
-  const maxDays = firstBlocked < 0 ? horizon : firstBlocked;
+  const maxDays = firstBlocked < 0 ? bound.days : firstBlocked;
   const products = new Map(list(state.products).map((product) => [product.id, product]));
+  const waterProduct = products.get(WATER);
+  const verifyMealsOrStorage = mode === 'joint' || waterProduct?.refrigeration || waterProduct?.openRefrigeration;
   const upperGroups = budgetDemand(plan, maxDays, products, mode);
   const maxAmounts = new Map();
   for (const group of upperGroups) {
     maxAmounts.set(group.productId, Math.max(maxAmounts.get(group.productId) ?? 0, group.quantity));
   }
-  const offers = list(state.offers).filter((offer) => positive(offer.packSize, 0) && integer(offer.pricePence, -1) >= 0)
-    .sort((a, b) => a.packSize - b.packSize || a.pricePence - b.pricePence || String(a.id).localeCompare(String(b.id)));
   const searches = new Map();
   for (const [id, quantity] of maxAmounts) {
     const matching = offers.filter((offer) => offer.productId === id);
-    searches.set(id, { ...makePackSearch(matching, budget, quantity), priced: matching.length > 0 });
+    const paid = matching.filter((offer) => offer.pricePence > 0);
+    searches.set(id, { ...makePackSearch(paid, budget, quantity), priced: paid.length > 0, free: paid.length < matching.length });
   }
 
   function tryDays(days) {
@@ -894,13 +929,13 @@ export function budgetCoverage(state, {
     const batches = [];
     for (const group of budgetDemand(plan, days, products, mode)) {
       const search = searches.get(group.productId);
-      if (!search?.priced) return { limitedBy: 'unpriced' };
+      if (!search?.priced) return { limitedBy: search?.free ? 'free-packs' : 'unpriced' };
       limitedSearch ||= search.limited;
       const choices = search.get(group.quantity);
-      if (!choices) return { limitedBy: search.limited ? 'search-limit' : 'budget' };
+      if (!choices) return { limitedBy: search.limited ? 'search-limit' : search.free ? 'free-packs' : 'budget' };
       for (const choice of choices) {
         spendPence += choice.costPence;
-        if (spendPence > budget) return { limitedBy: limitedSearch ? 'search-limit' : 'budget' };
+        if (spendPence > budget) return { limitedBy: limitedSearch ? 'search-limit' : search.free ? 'free-packs' : 'budget' };
         purchases.push({ ...choice, productId: group.productId });
         batches.push({
           id: 'budget-estimate-' + batches.length, productId: group.productId,
@@ -909,8 +944,11 @@ export function budgetCoverage(state, {
         });
       }
     }
-    const simulation = forecast({ ...preview, batches: [...list(state.batches), ...batches] }, { today });
-    if (coverageOf(simulation) < days) return { limitedBy: 'meal-plan' };
+    // Newly bought shelf-stable water fills cumulative drinking deficits directly.
+    if (verifyMealsOrStorage) {
+      const simulation = project(days, [...list(state.batches), ...batches]);
+      if (coverageOf(simulation) < days) return { limitedBy: 'meal-plan' };
+    }
     return { days, spendPence, purchases };
   }
 
@@ -927,6 +965,6 @@ export function budgetCoverage(state, {
     }
   }
   if (result.days < maxDays) result.limitedBy = tryDays(result.days + 1).limitedBy ?? 'budget';
-  else if (maxDays < horizon) result.limitedBy = 'meal-plan';
+  else if (maxDays < bound.days) result.limitedBy = 'meal-plan';
   return result;
 }

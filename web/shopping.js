@@ -1,5 +1,6 @@
 import * as catalogue from './catalogue.js';
-import { applyStockChange, dateEnd, shopping } from './engine.js';
+import { applyStockChange, batchStatus, dateEnd, shopping } from './engine.js';
+import { cupboardQuantity } from './stock.js';
 import { escape, formatDate, formatMoney, formatQuantity, icon, quantityStepper, rangeField, showRangeValue, syncQuantityStepper } from './ui.js';
 
 const units = {
@@ -9,6 +10,27 @@ const units = {
 };
 const maximumStoredAmount = 1_000_000_000;
 const unsetBudget = -100;
+const countNames = new Map([
+  ['hand-sanitiser', ['bottle', 'bottles']],
+  ['wet-wipes', ['pack', 'packs']],
+  ['toilet-roll', ['roll', 'rolls']],
+  ['bin-bags', ['bag', 'bags']],
+  ['nappies', ['nappy', 'nappies']],
+  ['first-aid-kit', ['kit', 'kits']],
+  ['first-aid-dressing', ['dressing', 'dressings']],
+  ['torch', ['torch', 'torches']],
+  ['batteries', ['battery', 'batteries']],
+  ['power-bank', ['power bank', 'power banks']],
+  ['charging-cable', ['cable', 'cables']],
+  ['tin-opener', ['tin opener', 'tin openers']],
+]);
+const containerNames = new Map([
+  ['water', [2000, 'bottle']],
+  ['pineapple', [260, 'tin']],
+  ['tuna', [100, 'tin']],
+  ['white-beans', [240, 'tin']],
+  ['chickpeas', [240, 'pouch', 'pouches']],
+]);
 
 function modelFor(ctx, budgetPence = ctx.state.settings.budgetPence ?? null, includeEffects = true) {
   return shopping(ctx.state, { today: ctx.today, budgetPence, includeEffects });
@@ -66,6 +88,28 @@ function daysText(days) {
   return `${days} ${days === 1 ? 'day' : 'days'}`;
 }
 
+function amountText(product, quantity) {
+  const amount = formatQuantity(quantity, product.unit);
+  if (product.unit !== 'count') return amount;
+  const names = countNames.get(product.id) ?? ['item', 'items'];
+  return `${amount} ${names[quantity === 1 ? 0 : 1]}`;
+}
+
+function packText(product, packSize, packs) {
+  if (product.unit === 'count') {
+    if (packSize === 1) return amountText(product, packs);
+    return `${packs} ${packs === 1 ? 'pack' : 'packs'} of ${amountText(product, packSize)}`;
+  }
+  const size = formatQuantity(packSize, product.unit);
+  const [knownSize, singular, plural = singular + 's'] = containerNames.get(product.id) ?? [];
+  if (knownSize === packSize) {
+    const container = packs === 1 ? singular : plural;
+    if (product.basis === 'drained') return `${packs} ${container} · ${size} drained${packs === 1 ? '' : ' each'}`;
+    return `${packs} × ${size} ${container}`;
+  }
+  return `${packs} × ${size} ${packs === 1 ? 'pack' : 'packs'}`;
+}
+
 function impact(effect, forecast) {
   if (!effect) return '';
   const outcomes = [
@@ -89,7 +133,7 @@ function recommendationCard(ctx, model) {
   if (rec?.purchases.length) {
     const list = rec.purchases.map(purchase => {
       const row = model.rows.find(candidate => candidate.productId === purchase.productId);
-      return row ? `${purchase.packs} × ${formatQuantity(purchase.packSize, row.product.unit)} ${row.product.name}` : '';
+      return row ? `${row.product.name} · ${packText(row.product, purchase.packSize, purchase.packs)}` : '';
     }).filter(Boolean);
     const summary = impact(rec.effect, model.forecast);
     return `
@@ -146,92 +190,152 @@ function linkList(ctx, row) {
     </div>`;
 }
 
-function shoppingRow(ctx, row, forecast) {
+function purchaseButton(row, style = 'primary') {
   const id = escape(row.productId);
-  const unit = row.product.unit;
-  const progress = row.effect?.coveredQuantity;
-  const effect = impact(row.effect, forecast) || (progress > 0
-    ? progress >= row.quantity ? 'Fills this item’s gap.' : `Adds ${formatQuantity(progress, unit)} towards the target.`
-    : '');
+  return `<button type="button" class="button ${style}" id="shop-purchase-${id}" data-shopping-action="purchase" data-product-id="${id}">Record purchase</button>`;
+}
+
+function shoppingOptions(ctx, row) {
+  const id = escape(row.productId);
   const planned = ctx.state.shoppingPlanned?.[row.productId] === true;
-  const cost = row.costPence == null ? 'Check price at shop' : formatMoney(row.costPence);
-  const pack = row.packSize ? `${row.packs} × ${formatQuantity(row.packSize, unit)}` : 'Choose a pack';
   const otherChoices = row.choices?.filter(choice => choice.packSize !== row.packSize && choice.costPence != null) ?? [];
   return `
-    <article id="shop-row-${id}" class="card shopping-row stack" tabindex="-1" aria-labelledby="shop-name-${id}">
-      <div class="section-head">
-        <h3 id="shop-name-${id}">${escape(row.product.name)}</h3>
-        <span class="status">${escape(cost)}</span>
-      </div>
-      <dl class="shopping-measures">
-        <div><dt>${row.unchecked ? 'Check cupboard for' : 'Needed'}</dt><dd>${escape(formatQuantity(row.quantity, unit))}</dd></div>
-        <div><dt>Pack choice</dt><dd>${escape(pack)}</dd></div>
-        <div><dt>Left over</dt><dd>${row.packSize ? escape(formatQuantity(row.extra, unit)) : '—'}</dd></div>
-      </dl>
-      ${row.product.basis === 'drained' ? '<p class="muted">Quantities use drained weight.</p>' : ''}
-      ${row.separatePacks ? '<p class="muted">The pack count allows separate sealed packs for meals that can’t share opened leftovers.</p>' : ''}
-      ${effect && !row.unchecked ? `<p class="muted">${escape(effect)}</p>` : ''}
-      <div class="shopping-row-actions">
-        <button type="button" class="button primary" id="shop-purchase-${id}" data-shopping-action="purchase" data-product-id="${id}">Record purchase</button>
-        ${row.pricePence == null ? `<button type="button" class="button secondary" id="shop-price-${id}" data-shopping-action="price" data-product-id="${id}">Set shelf price</button>` : ''}
-      </div>
-      <details>
+      <details class="shopping-options">
         <summary>${planned ? 'Planned · ' : ''}Pack, price and shop links</summary>
         <div class="stack">
+          ${row.unchecked ? `<p class="muted">If you need the full amount · ${escape(packText(row.product, row.packSize, row.packs))}</p>` : ''}
+          ${!row.unchecked && !row.extra ? '<p class="muted">No spare amount after filling this gap.</p>' : ''}
+          ${row.separatePacks ? '<p class="muted">These meals need separate sealed packs when leftovers can’t be kept.</p>' : ''}
           ${priceDetails(row)}
-          ${otherChoices.length ? `<ul class="shopping-recommendation-list">${otherChoices.map(choice => `<li>${choice.packs} × ${escape(formatQuantity(choice.packSize, unit))} · ${formatMoney(choice.costPence)} saved total</li>`).join('')}</ul>` : ''}
+          ${otherChoices.length ? `<ul class="shopping-recommendation-list">${otherChoices.map(choice => `<li>${escape(packText(row.product, choice.packSize, choice.packs))} · ${formatMoney(choice.costPence)} saved total</li>`).join('')}</ul>` : ''}
           <div class="shopping-row-actions">
             <button type="button" class="button secondary" id="shop-pack-${id}" data-shopping-action="pack" data-product-id="${id}">Edit pack and price</button>
             <button type="button" class="button quiet" id="shop-mark-${id}" data-shopping-action="mark" data-product-id="${id}" aria-pressed="${planned}">${planned ? 'Planned' : 'Mark as planned'}</button>
+            ${row.unchecked ? purchaseButton(row, 'quiet') : ''}
           </div>
           ${linkList(ctx, row)}
         </div>
-      </details>
+      </details>`;
+}
+
+function shoppingRow(ctx, row, forecast) {
+  const id = escape(row.productId);
+  const product = row.product;
+  const batches = ctx.state.batches.filter(batch => batch.productId === row.productId);
+  const recorded = batches.reduce((sum, batch) => sum + batch.quantity, 0);
+  const usable = product.id === 'water' ? forecast.water.stored ?? recorded
+    : batches.reduce((sum, batch) => sum + (batchStatus(batch, ctx.today).usable ? batch.quantity : 0), 0);
+  const effect = impact(row.effect, forecast);
+  const cost = row.costPence == null ? 'Check price at shop' : `${formatMoney(row.costPence)} estimated`;
+  const pack = packText(product, row.packSize, row.packs);
+  const basis = product.basis === 'drained' ? ' drained' : '';
+  const [tinSize, container] = containerNames.get(product.id) ?? [];
+  const have = container === 'tin' ? cupboardQuantity(product, batches) : amountText(product, recorded) + basis;
+  const need = container === 'tin' && row.packSize === tinSize && row.packs * tinSize === row.quantity
+    ? `${row.packs} ${row.packs === 1 ? 'tin' : 'tins'}` : amountText(product, row.quantity) + basis;
+  return `
+    <article id="shop-row-${id}" class="card shopping-row stack" tabindex="-1" aria-labelledby="shop-name-${id}">
+      <div class="section-head">
+        <h3 id="shop-name-${id}">${escape(product.name)}</h3>
+        <span class="status">${escape(cost)}</span>
+      </div>
+      <dl class="shopping-measures">
+        <div><dt>You have</dt><dd>${escape(have)}</dd></div>
+        <div><dt>Still need</dt><dd>${escape(need)}</dd></div>
+      </dl>
+      ${usable < recorded ? `<p class="muted">${escape(amountText(product, usable))} can be used today. Check dates in Cupboard.</p>` : ''}
+      <p class="shopping-pack-summary"><strong>Buy ${escape(pack)}</strong>
+        ${row.extra ? `<span class="muted"> · ${escape(amountText(product, row.extra) + basis)} spare</span>` : ''}
+      </p>
+      ${effect ? `<p class="muted">${escape(effect)}</p>` : ''}
+      <div class="shopping-row-actions">
+        ${purchaseButton(row)}
+        ${row.pricePence == null ? `<button type="button" class="button secondary" id="shop-price-${id}" data-shopping-action="price" data-product-id="${id}">Set shelf price</button>` : ''}
+      </div>
+      ${shoppingOptions(ctx, row)}
     </article>`;
 }
 
 function shoppingResults(ctx, model) {
-  const count = model.rows.length;
+  const rows = model.rows.filter(row => !row.unchecked);
+  const count = rows.length;
+  if (!count && model.rows.length) return '';
   return `
-      ${recommendationCard(ctx, model)}
       <section class="stack" aria-labelledby="shopping-list">
-        <div class="section-head">
-          <h2 id="shopping-list">To buy</h2>
-          <span class="muted">${count} ${count === 1 ? 'item' : 'items'}</span>
-        </div>
-        ${model.pricedCount ? `<p><strong>${formatMoney(model.pricedSubtotal)}</strong> ${model.unknownCount || model.uncheckedCount ? 'partial subtotal' : 'estimated subtotal'}</p>` : ''}
-        ${model.unknownCount ? `<p class="muted">${model.unknownCount} ${model.unknownCount === 1 ? 'item needs a price' : 'items need prices'}.</p>` : ''}
-        ${model.rows.map(row => shoppingRow(ctx, row, model.forecast)).join('')}
-        ${!count ? `
+        ${count ? `
+          <div class="section-head">
+            <h2 id="shopping-list">To buy</h2>
+            <span class="muted">${count} ${count === 1 ? 'item' : 'items'}</span>
+          </div>
+          ${model.pricedCount ? `<p><strong>${formatMoney(model.pricedSubtotal)}</strong> ${model.unknownCount ? 'for priced items' : 'estimated total'}. ${model.unknownCount ? `${model.unknownCount} ${model.unknownCount === 1 ? 'price' : 'prices'} to check.` : ''}</p>` : ''}
+          ${rows.map(row => shoppingRow(ctx, row, model.forecast)).join('')}` : `
           <div class="card empty stack">
-            <h3>${ctx.state.settings.people ? 'Your list is clear' : 'Start with your plan'}</h3>
-            <p class="muted">${ctx.state.settings.people ? 'When your stock or plan changes, anything you need to buy will show up here.' : 'Set a household target to see what to buy, or add the supplies you already have.'}</p>
+            <h2 id="shopping-list">${ctx.state.settings.people ? 'Nothing to add right now' : 'Start with your plan'}</h2>
+            <p class="muted">${ctx.state.settings.people ? 'Items will appear here when your plan needs more than you have.' : 'Make a plan or add what you already have in Cupboard.'}</p>
             <div><button type="button" class="button secondary" data-shopping-action="go-plan">Open Plan</button></div>
-          </div>` : ''}
+          </div>`}
       </section>`;
+}
+
+function uncheckedShopping(ctx, model) {
+  const rows = model.rows.filter(row => row.unchecked);
+  if (!rows.length) return '';
+  const open = ctx.ui.shoppingCheckOpen ?? rows.length === model.rows.length;
+  return `
+    <details class="card shopping-check-list" ${open ? 'open' : ''}>
+      <summary>Check at home · ${rows.length} ${rows.length === 1 ? 'item' : 'items'}</summary>
+      <p class="muted">Record what you have to see if you need to buy anything.</p>
+      <div class="stack">
+        ${rows.map(row => {
+          const id = escape(row.productId);
+          const amount = amountText(row.product, row.quantity);
+          const basis = row.product.basis === 'drained' ? ' drained' : '';
+          const [packSize] = containerNames.get(row.productId) ?? [];
+          const quantity = packSize === row.packSize ? packText(row.product, row.packSize, row.packs) : amount + basis;
+          const kind = row.product.targetSource === 'Spare Tin starting suggestion' ? 'Suggested' : 'Plan amount';
+          return `<article id="shop-row-${id}" class="shopping-check-row stack" tabindex="-1" aria-labelledby="shop-name-${id}">
+            <div class="section-head">
+              <div><h3 id="shop-name-${id}">${escape(row.product.name)}</h3>
+                <p class="muted">${kind} · ${escape(quantity)}</p></div>
+              <button type="button" class="button secondary" id="shop-check-${id}" data-shopping-action="check" data-product-id="${id}">Check stock</button>
+            </div>
+            ${shoppingOptions(ctx, row)}
+          </article>`;
+        }).join('')}
+      </div>
+    </details>`;
 }
 
 export function renderShopping(ctx) {
   const model = modelFor(ctx);
   const maximum = Math.max(10_000, Math.ceil((model.budgetPence ?? 0) / 1000) * 1000);
+  const hasShortage = model.rows.some(row => !row.unchecked);
+  const check = uncheckedShopping(ctx, model);
+  const budgetOpen = ctx.ui.shoppingBudgetOpen ?? (model.budgetPence != null);
   return `
     <div class="stack shopping-view">
       <header class="section-head">
         <h1>Next shop</h1>
         ${model.rows.length ? `<button type="button" class="button secondary" data-shopping-action="copy">${icon('copy')} Copy list</button>` : ''}
       </header>
-      <section class="card shopping-budget-controls stack" aria-label="Shop budget">
-        ${rangeField({
-          name: 'shop-budget', label: 'Shop budget', value: budgetPosition(model.budgetPence),
-          min: unsetBudget, max: maximum, step: 100, display: budgetLabel(model.budgetPence),
-          minLabel: 'No budget', maxLabel: budgetLabel(maximum),
-        })}
-        <div class="shopping-tools">
-          <button type="button" class="button quiet" id="shop-exact-budget" data-shopping-action="exact-budget">Exact amount</button>
-          <button type="button" class="button quiet" data-shopping-action="clear-budget" ${model.budgetPence == null ? 'hidden' : ''}>Clear budget</button>
+      <div class="stack shopping-results" ${!hasShortage && model.rows.length ? 'hidden' : ''}>${shoppingResults(ctx, model)}</div>
+      ${hasShortage ? '' : check}
+      <details class="card shopping-budget-panel" ${budgetOpen ? 'open' : ''}>
+        <summary>Shop budget <span class="muted" data-budget-summary>${model.budgetPence == null ? '· optional' : escape('· ' + budgetLabel(model.budgetPence))}</span></summary>
+        <div class="shopping-budget-controls stack">
+          ${rangeField({
+            name: 'shop-budget', label: 'Shop budget', value: budgetPosition(model.budgetPence),
+            min: unsetBudget, max: maximum, step: 100, display: budgetLabel(model.budgetPence),
+            minLabel: 'No budget', maxLabel: budgetLabel(maximum),
+          })}
+          <div class="shopping-tools">
+            <button type="button" class="button quiet" id="shop-exact-budget" data-shopping-action="exact-budget">Exact amount</button>
+            <button type="button" class="button quiet" data-shopping-action="clear-budget" ${model.budgetPence == null ? 'hidden' : ''}>Clear budget</button>
+          </div>
+          <div class="stack shopping-budget-results">${recommendationCard(ctx, model)}</div>
         </div>
-      </section>
-      <div class="stack shopping-results">${shoppingResults(ctx, model)}</div>
+      </details>
+      ${hasShortage ? check : ''}
     </div>`;
 }
 
@@ -438,9 +542,8 @@ function recordPurchase(ctx, row) {
       const estimatedCost = offer ? packCount * offer.pricePence : null;
       const estimate = Number.isSafeInteger(estimatedCost) ? formatMoney(estimatedCost) + ' estimated' : 'Check price at shop';
       const cost = price == null ? estimate : `${formatMoney(price)} paid`;
-      const unit = row.product.unit;
-      preview.innerHTML = `<strong>${formatQuantity(quantity, unit)} total</strong>
-        <span>${packCount} × ${formatQuantity(packSize, unit)} · ${escape(cost)}</span>`;
+      preview.innerHTML = `<strong>${escape(amountText(row.product, quantity))} total</strong>
+        <span>${escape(packText(row.product, packSize, packCount))} · ${escape(cost)}</span>`;
     };
     showPurchase();
     for (const field of [count, form.elements.packSize, form.elements.packUnit, form.elements.price]) {
@@ -502,7 +605,7 @@ function recordPurchase(ctx, row) {
           return;
         }
         ctx.closeDialog();
-        ctx.toast(`Added ${formatQuantity(action.batch.quantity, row.product.unit)} to My stockpile.`);
+        ctx.toast(`Added ${formatQuantity(action.batch.quantity, row.product.unit)} to your cupboard.`);
       } catch {
         recorded = false;
         form.querySelector('button[type=submit]').disabled = false;
@@ -513,13 +616,24 @@ function recordPurchase(ctx, row) {
 }
 
 export function copyShoppingText(model) {
-  const lines = model.rows.map(row => {
-    const amount = formatQuantity(row.quantity, row.product.unit);
-    const pack = row.packSize ? ` · ${row.packs} × ${formatQuantity(row.packSize, row.product.unit)}` : '';
-    const price = row.costPence == null ? 'check price' : `${formatMoney(row.costPence)} saved total`;
-    return `• ${row.product.name} · ${amount} ${row.unchecked ? 'to check' : 'needed'}${pack} · ${price}`;
-  });
-  return ['Spare Tin · Next shop', ...lines].join('\n');
+  const buy = [];
+  const check = [];
+  for (const row of model.rows) {
+    const amount = amountText(row.product, row.quantity);
+    const basis = row.product.basis === 'drained' ? ' drained' : '';
+    if (row.unchecked) {
+      check.push(`• ${row.product.name} · check for ${amount + basis}`);
+      continue;
+    }
+    const pack = packText(row.product, row.packSize, row.packs);
+    const price = row.costPence == null ? 'check price' : `${formatMoney(row.costPence)} estimated`;
+    buy.push(`• ${row.product.name} · ${amount + basis} needed · ${pack} · ${price}`);
+  }
+  return [
+    'Spare Tin · Next shop',
+    ...(buy.length ? ['', 'To buy', ...buy] : []),
+    ...(check.length ? ['', 'Check at home', ...check] : []),
+  ].join('\n');
 }
 
 function editExactBudget(ctx, budget) {
@@ -551,10 +665,14 @@ function editExactBudget(ctx, budget) {
 
 export function bindShopping(ctx) {
   const focusedProduct = ctx.ui.shoppingProduct;
+  const openBudget = ctx.ui.openShoppingBudget;
   delete ctx.ui.shoppingProduct;
-  if (focusedProduct) {
+  delete ctx.ui.openShoppingBudget;
+  if (focusedProduct && !openBudget) {
     const target = document.getElementById(`shop-row-${focusedProduct}`);
     if (target) window.requestAnimationFrame(() => {
+      const check = target.closest('.shopping-check-list');
+      if (check) check.open = true;
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'center' });
     });
@@ -562,6 +680,10 @@ export function bindShopping(ctx) {
   const view = ctx.root.querySelector('.shopping-view');
   const slider = view.querySelector('#range-shop-budget');
   const results = view.querySelector('.shopping-results');
+  const budgetPanel = view.querySelector('.shopping-budget-panel');
+  const budgetResults = view.querySelector('.shopping-budget-results');
+  const budgetSummary = view.querySelector('[data-budget-summary]');
+  const checkList = view.querySelector('.shopping-check-list');
   const clear = view.querySelector('[data-shopping-action="clear-budget"]');
   let savedBudget = ctx.state.settings.budgetPence ?? null;
   let visibleBudget = savedBudget;
@@ -571,13 +693,16 @@ export function bindShopping(ctx) {
 
   const updateBudgetLabel = budget => {
     showRangeValue(slider, budgetLabel(budget));
+    budgetSummary.textContent = budget == null ? '· optional' : '· ' + budgetLabel(budget);
     clear.hidden = budget == null;
   };
   const showBudgetResults = (includeEffects) => {
-    const openRows = new Set([...results.querySelectorAll('.shopping-row details[open]')].map(entry => entry.closest('article').id));
     model = modelFor(ctx, visibleBudget, includeEffects);
+    budgetResults.innerHTML = recommendationCard(ctx, model);
+    if (!includeEffects) return;
+    const openRows = new Set([...results.querySelectorAll('.shopping-options[open]')].map(entry => entry.closest('article').id));
     results.innerHTML = shoppingResults(ctx, model);
-    for (const details of results.querySelectorAll('.shopping-row details')) {
+    for (const details of results.querySelectorAll('.shopping-options')) {
       details.open = openRows.has(details.closest('article').id);
     }
   };
@@ -601,6 +726,20 @@ export function bindShopping(ctx) {
     });
   });
   slider.addEventListener('change', () => saveBudget(selectedBudget()));
+  budgetPanel.addEventListener('toggle', () => {
+    if (budgetPanel.isConnected) ctx.ui.shoppingBudgetOpen = budgetPanel.open;
+  });
+  if (openBudget) {
+    budgetPanel.open = true;
+    window.requestAnimationFrame(() => {
+      if (!slider.isConnected) return;
+      slider.focus({ preventScroll: true });
+      slider.scrollIntoView({ block: 'center' });
+    });
+  }
+  checkList?.addEventListener('toggle', () => {
+    if (checkList.isConnected) ctx.ui.shoppingCheckOpen = checkList.open;
+  });
 
   view.addEventListener('click', event => {
     const link = event.target.closest('[data-shop-link]');
@@ -636,6 +775,11 @@ export function bindShopping(ctx) {
     const id = button.dataset.productId;
     const row = currentModel.rows.find(candidate => candidate.productId === id);
     if (!row) return;
+    if (action === 'check') {
+      ctx.ui.addProduct = id;
+      ctx.go('stock');
+      return;
+    }
     if (action === 'purchase') recordPurchase(ctx, row);
     if (action === 'pack' || action === 'price') choosePack(ctx, row, action === 'price');
     if (action === 'mark') {

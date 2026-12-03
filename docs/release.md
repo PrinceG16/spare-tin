@@ -1,25 +1,25 @@
-# Spare Tin 1.1.1 for Android
+# Spare Tin 1.2.0 for Android
 
-[Download the Android APK and checksum](https://github.com/PrinceG16/spare-tin/releases/tag/v1.1.1). The sideload preview uses the same development certificate as 1.0.0.
+[Download the Android APK and checksum](https://github.com/PrinceG16/spare-tin/releases/tag/v1.2.0). The sideload preview uses the same development certificate as 1.0.0.
 
-## Easier planning and stock entry
+## First-use changes
 
-- Set the number of people and use one duration slider for goals from 1 to 90 days. Existing goals above 90 days remain available.
+- Open directly to the household stockpile plan. The new water summary shows the goal, what you have and what you still need.
+- Use one duration slider. Start with a 30-day range for easy touch adjustment and extend it up to 366 days for longer goals.
 - See the estimated total beside the duration slider as you change the number of days or people. Partial totals show the known cost when prices or cupboard quantities are missing.
-- See how many complete days your budget supports using existing stock and priced packs. The estimate says when it covers drinking water only.
-- Add common supplies from quick picks and adjust quantities with tap counters. Set a shopping budget with a slider or use an exact amount.
+- Budget coverage comes from recorded supplies and affordable packs. The result can cover more than 90 days and identifies when the estimate is for drinking water only.
+- Add a no-cook lunch from **Food to stock**, or use its suggestions for tins, packets and pouches. **Shopping** separates confirmed shortages from things to check at home.
 - Open the relevant section when you need meals, cooking conditions, print, household settings or detailed stock records. Existing plans use the same local storage and backup format.
 
 ## Verified household journey
 
-1. Start in guest mode. Set **People** to two, set the duration to **3 days** and tap **Start my plan**. At 3 litres per person per day, the drinking-water target is 18 litres.
-2. Record six 2-litre bottles. The Plan shows 12 litres stored and two days of drinking water. Add confirmed no-cook meals for both diners and record their ingredients.
-3. Open **Shopping** from the 6-litre gap. The list calls for three 2-litre bottles. A retailer visit and the planned marker leave the inventory count alone.
-4. Confirm three bottles and their location. The stockpile now holds 18 litres and the Plan shows three days of drinking water. Replaying the same purchase operation preserves the total.
-5. Reopen offline, record a cupboard change and print the updated A4 plan. The PDF includes the target, coverage, meals, gaps and batch locations.
-6. Save a backup, preview it in a separate browser profile and confirm restore. A second restore preserves the same batches instead of adding them again.
+1. On a blank phone-size screen, set **People** to two, keep the three-day goal and tap **Make my plan**. The plan shows 18 litres.
+2. Tap **Add water I have** and count six 2-litre bottles. Plan shows 12 litres on hand and 6 litres to buy, or three more bottles.
+3. Add the suggested lunch and open **Check at home** in Shopping. Record two tins of pineapple. Shopping moves pineapple to the buy list and shows one tin still needed.
+4. Enter £1.25 per bottle and a £375 budget in the example household. Plan calculates 102 days of drinking water from stock and affordable bottles, even while the selected goal is shorter. Extending the duration changes the goal cost.
+5. Close and reopen offline. The plan, food guide, cupboard counts and budget result load from the device.
 
-**Record what I already have** starts with quick-add. Separate acceptance checks covered two batches in different rooms, moving one without changing the household total, using the earliest suitable batch and undoing that change.
+**Add what I already have** goes straight to the cupboard. Separate checks covered moving and using stock, undo and repeated backup restore.
 
 ## Source and price data
 
@@ -27,8 +27,8 @@ The included sources and their checks are listed in the [catalogue notes](source
 
 ## Verification
 
-- The 30 passing Node tests exercise coverage, outage settings, joint water allocation, pack arithmetic, budget ranking, dated batches, duplicate operations, backups and the calculations used by live previews.
-- Chromium checks exercised touch and keyboard sliders, budget and quantity controls, live estimates, saved goals, stock moves, purchases, backup restore and an A4 PDF generated offline. The three main screens were also checked at 320 px and 200% zoom.
+- The 34 passing Node tests cover food and water calculations, prices, pack counts, expiry, backup and budget coverage past 90 days.
+- The first-use walk-through ran with touch emulation at 390 × 844, from a blank household and without a tutorial. Additional Chromium checks covered a 320 px layout, keyboard controls, 200% zoom, cupboard and shopping actions and offline use.
 - Android debug and unsigned release APKs built with the pinned Gradle wrapper. Release lint passed. The downloadable APK was checked for alignment, signing and Android version metadata.
 - An Android 15 software emulator installed the app and opened its Activity in airplane mode. Its system WebView renderer crashed during Spare Tin startup, and the built-in WebView tester left a static offline control page blank. Spare Tin now recovers from renderer loss with one automatic retry and a native retry screen. Full Android rendering and hardware checks remain pending.
 

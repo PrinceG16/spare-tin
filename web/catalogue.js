@@ -81,6 +81,29 @@ export const products = [
 
 const ingredients = entries => entries.map(([productId, quantity]) => ({ productId, quantity }));
 
+export const starterFoodPortions = 2;
+
+export const starterFoods = [
+  {
+    productId: 'chickpeas', quantity: 240, packUnit: 'pouch', packUnitPlural: 'pouches', packLabel: '240 g',
+    use: 'Choose chickpea pouches labelled ready to eat cold, with no rinsing.',
+  },
+  {
+    productId: 'crackers', quantity: 120, packUnit: 'pack', packUnitPlural: 'packs', packLabel: '300 g',
+    use: 'Serve with the chickpeas. Check the wheat and other allergen information on the pack.',
+  },
+  {
+    productId: 'pineapple', quantity: 260, packUnit: 'tin', packUnitPlural: 'tins', packLabel: '425 g (260 g drained)',
+    use: 'Share the pineapple. Open tins as you need them and follow the label for any leftovers.',
+  },
+];
+
+export const starterFoodTips = [
+  'Start with shelf-stable foods your household already eats. Check your cupboard before the next shop.',
+  'Pick a familiar breakfast and another main meal. Try cereal with long-life milk, or crackers with tinned fish or beans labelled ready to eat cold.',
+  'Check the exact pack for allergens, instructions and storage. Pick packs you can finish together if you cannot refrigerate leftovers.',
+];
+
 function meal(id, name, slot, options) {
   return {
     id,
@@ -124,6 +147,13 @@ export const mealTemplates = [
     allergens: [],
     ingredients: [['congee', 720], ['dried-apricots', 60]],
     notes: 'Choose a shelf-stable porridge labelled ready to eat cold. Many varieties contain peanuts or other allergens. Check each pack label.',
+  }),
+  meal('starter-chickpea-lunch', 'Chickpeas, crackers and pineapple', 'lunch', {
+    cuisines: [],
+    diet: 'vegan',
+    allergens: ['cereals containing gluten', 'wheat'],
+    ingredients: starterFoods.map(({ productId, quantity }) => [productId, quantity]),
+    notes: 'Check the exact packs suit your diners. Use chickpeas labelled ready to eat without rinsing. Finish the opened pouch and tin together or follow their storage instructions.',
   }),
   meal('tuna-crackers', 'Tuna and crackers with pineapple', 'lunch', {
     cuisines: ['british'],

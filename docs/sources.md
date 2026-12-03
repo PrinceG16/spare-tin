@@ -21,6 +21,8 @@ Reviewed on 3 December 2026. The guidance URLs and Tesco pack pages below return
 
 The meal cards are editable Spare Tin examples. Each assigns portions and a preparation method for the household to confirm. Check each exact label for ingredients, allergens, preparation instructions and storage after opening. A recipe's cuisine or diet label does not clear an allergen warning. [Allergen labelling](https://www.gov.uk/understanding-food-labelling/allergen-labelling)
 
+The starter shopping example covers one no-cook lunch shared by two people. The suggested quantities use one 240 g pouch of chickpeas, 120 g of crackers and 260 g drained pineapple per lunch. The household chooses the rest of its meals and adjusts the example to suit its portions. The pack sizes and cold preparation instructions were checked against the retailer pages below.
+
 ## Retail packs and prices
 
 The following ordinary Tesco catalogue pages were checked for the listed quantities. These are UK online catalogue links. Confirm availability, fees and ordering terms with the retailer. [Tesco ordering information](https://www.tesco.com/shop/en-GB/zone/tesco-delivery-click-and-collect)

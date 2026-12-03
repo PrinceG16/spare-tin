@@ -399,7 +399,7 @@ details > p + p { margin-top: .75rem; }
   pointer-events: none;
 }
 .plan-hero .eyebrow, .plan-hero .summary-label { color: var(--lime); }
-.plan-hero h1 { max-width: 17ch; }
+.plan-hero h1 { max-width: 23ch; }
 .plan-hero .muted, .plan-hero .subtle { color: #e0e8d8; }
 .plan-hero .button.primary, .plan-hero button.primary {
   border-color: var(--lime);
@@ -413,9 +413,6 @@ details > p + p { margin-top: .75rem; }
   color: var(--white);
 }
 .plan-hero .button.secondary:hover, .plan-hero button.secondary:hover { background: #ffffff20; }
-.plan-metrics { display: grid; gap: .75rem; }
-.water-summary, .meal-summary { display: grid; gap: .28rem; align-content: start; }
-.meal-summary { border-top: 1px solid #ffffff40; padding-top: .7rem; }
 .coverage-figure {
   font-size: clamp(1.55rem, 7vw, 2.7rem);
   line-height: 1.06;
@@ -423,7 +420,6 @@ details > p + p { margin-top: .75rem; }
   font-weight: 750;
   font-variant-numeric: tabular-nums;
 }
-.plan-next { display: grid; justify-items: start; gap: .6rem; }
 .meal-card, .batch-card, .shopping-row { overflow-wrap: anywhere; }
 .meal-details, .compact-list { display: grid; gap: .36rem; }
 .meal-card + .meal-card, .batch-card + .batch-card { margin-top: .5rem; }
@@ -496,8 +492,6 @@ details > p + p { margin-top: .75rem; }
 @media (min-width: 37rem) {
   .app-main { padding-top: 2rem; gap: 1.6rem; }
   .nav-inner a { font-size: .9rem; }
-  .plan-metrics { grid-template-columns: 1.2fr 1fr; align-items: start; }
-  .meal-summary { border-top: 0; border-left: 1px solid #ffffff40; padding: 0 0 0 .9rem; }
 }
 @media (max-width: 23rem) {
   .header-inner, .app-main { padding-inline: .8rem; }
@@ -629,7 +623,26 @@ input.range-input[type="range"] {
 .plan-duration label.range-field:has(.range-input) { display: contents; }
 .plan-duration .range-head { grid-area: 1 / 1; justify-content: start; }
 .plan-duration .range-input { grid-area: 2 / 1 / 3 / -1; }
-.plan-duration .range-bounds { grid-area: 3 / 1 / 4 / -1; }
+.plan-duration-range {
+  grid-area: 3 / 1 / 4 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  color: var(--muted);
+  font-size: .83rem;
+}
+.duration-more {
+  min-height: 44px;
+  border: 0;
+  border-radius: 6px;
+  padding-inline: .2rem;
+  background: transparent;
+  color: var(--green);
+  font-weight: 700;
+  text-underline-offset: .16em;
+  text-decoration: underline;
+}
 .plan-duration-cost {
   grid-area: 1 / 2;
   display: grid;
@@ -643,27 +656,11 @@ input.range-input[type="range"] {
 }
 .plan-duration-cost span { color: var(--muted); font-size: .76rem; }
 .plan-duration-cost strong { font-size: 1.02rem; font-variant-numeric: tabular-nums; }
-.plan-quick .section-head { align-items: center; }
-.plan-quick .section-head .quiet { margin-block: -.4rem; }
-.plan-coverage-pills { display: flex; flex-wrap: wrap; gap: .35rem; }
-.plan-coverage-pills .symbol { font-size: .95rem; }
-.plan-next .row-actions { align-items: stretch; }
 .stock-quick-picks button[aria-pressed="true"] {
   border-color: var(--green);
   background: var(--green-light);
 }
-.plan-estimate {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
-  gap: .55rem;
-  padding: .65rem .8rem;
-  border-radius: 12px;
-  background: var(--green-light);
-}
-.plan-estimate dt { color: var(--muted); font-size: .83rem; }
-.plan-estimate dd { font-size: 1.18rem; font-weight: 750; line-height: 1.28; }
-.plan-estimate dd .button { margin-inline-start: -.45rem; padding-inline: .45rem; font-size: .94rem; }
-.plan-estimate-note { font-size: .9rem; margin-top: .45rem; }
+.plan-estimate-note { font-size: .93rem; }
 .plan-section { padding-block: .24rem; }
 .plan-section > summary { min-height: 50px; }
 .plan-detail-body { padding-bottom: .9rem; }
@@ -678,3 +675,41 @@ input.range-input[type="range"] {
 .stock-extra { padding-block: .05rem; border-top: 1px solid var(--line); }
 .stock-extra[open] { padding-bottom: .55rem; }
 .shopping-budget-feedback { font-size: .94rem; }
+
+.plan-welcome, .plan-hero-heading { display: grid; gap: .45rem; }
+.plan-welcome p { max-width: 36ch; }
+.plan-water { gap: .48rem; }
+.plan-water h2 { display: flex; align-items: center; gap: .35rem; font-size: 1.17rem; }
+.plan-water h2 .symbol { color: var(--lime); }
+.plan-water-amounts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .34rem;
+}
+.plan-water-amounts > div { padding: .5rem; border-radius: 10px; background: #ffffff17; }
+.plan-water-amounts dt { color: #e0e8d8; font-size: .8rem; }
+.plan-water-amounts dd { font-weight: 750; font-size: 1.02rem; line-height: 1.18; }
+.plan-water > p { margin: 0; }
+.plan-budget .section-head { align-items: center; }
+.plan-budget [data-budget-result] { font-size: 1.16rem; }
+.plan-budget .quiet { margin-block: -.4rem; }
+.plan-goal-water { padding: .6rem .7rem; border-radius: 10px; background: var(--green-light); }
+.plan-goal-water > span { display: block; }
+.plan-quick > [data-plan-estimate]:empty { display: none; }
+.food-guide-list {
+  list-style: none;
+  padding: 0;
+  border-block: 1px solid var(--line);
+}
+.food-guide-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: .6rem;
+  padding: .5rem 0;
+  margin: 0;
+}
+.food-guide-list li + li { border-top: 1px solid var(--line); }
+.food-guide-list strong { text-align: right; font-variant-numeric: tabular-nums; }
+.food-guide-size { display: block; color: var(--muted); font-size: .86rem; font-weight: 500; }
+.food-guide-action { display: grid; gap: .35rem; }
+.food-guide-tips li + li { margin-top: .35rem; }

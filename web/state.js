@@ -5,6 +5,7 @@ const storageKey = 'spare-tin:plan';
 const backupFormat = 'spare-tin';
 const schemaVersion = 1;
 export const maxBackupBytes = 4 * 1024 * 1024;
+export const maxGoalDays = 366;
 
 export function freshState() {
   return {
@@ -89,7 +90,7 @@ function validMethod(value) {
 
 function validSettings(settings) {
   return plain(settings) && oneOf(settings.path, [null, '', 'build', 'record']) &&
-    integer(settings.people, 0, 50) && integer(settings.goalDays, 1, 366) &&
+    integer(settings.people, 0, 50) && integer(settings.goalDays, 1, maxGoalDays) &&
     integer(settings.waterPerPerson) && integer(settings.otherWaterPerDay) &&
     integer(settings.preparationWater) && integer(settings.cycleDays, 1, 14) &&
     typeof settings.sharedWater === 'boolean' &&
