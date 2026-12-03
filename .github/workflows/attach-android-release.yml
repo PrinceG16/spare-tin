@@ -10,18 +10,17 @@ permissions:
 
 jobs:
   attach-apk:
-    name: Attach the verified v1.0.0 APK and checksum
+    name: Attach the verified Android APK and checksum
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
-      ARTIFACT_REF: 12d27ea37fa8ce3bc14edbe165c4d1594899a915
-      TAG: v1.0.0
-      APK_NAME: Spare-Tin-1.0.0-android.apk
+      TAG: v1.1.1
+      APK_NAME: Spare-Tin-1.1.1-android.apk
     steps:
       - name: Verify and upload the Android release files
         run: |
-          base="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${ARTIFACT_REF}/${TAG}"
+          base="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/${TAG}"
           curl --fail --silent --show-error "${base}/${APK_NAME}" --output "${APK_NAME}"
           curl --fail --silent --show-error "${base}/SHA256SUMS.txt" --output SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
