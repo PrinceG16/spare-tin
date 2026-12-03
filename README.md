@@ -2,11 +2,11 @@
 
 Spare Tin is an offline-first Android stockpile planner for households in England, Scotland, Wales and Northern Ireland. Set a household goal, record what's in the cupboard and see what to buy on the next shop. It works in guest mode and keeps the plan on the device.
 
-[Download the Android APK](https://github.com/PrinceG16/spare-tin/releases/download/v1.1.0/Spare-Tin-1.1.0-android.apk) · [GitHub release and checksum](https://github.com/PrinceG16/spare-tin/releases/tag/v1.1.0)
+[Download the Android APK](https://github.com/PrinceG16/spare-tin/releases/download/v1.1.1/Spare-Tin-1.1.1-android.apk) · [GitHub release and checksum](https://github.com/PrinceG16/spare-tin/releases/tag/v1.1.1)
 
 Open the APK on a device running Android 8.0 or later with Android System WebView up to date. The GitHub download is a sideload preview signed with the project's development key.
 
-- **Plan** has sliders for household size and stockpile days, with live water coverage and a shopping estimate based on saved shelf prices. Meal planning, cooking conditions and A4 printing are available when needed.
+- **Plan** has sliders for household size and duration. It shows water coverage, the estimated cost of the goal and how many full days the shopping budget can cover. Meal planning, cooking conditions and A4 printing are available when needed.
 - **My stockpile** has quick picks and tap counters for adding supplies. Expand the details to record batches, pack dates and locations.
 - **Shopping** rounds gaps up to whole packs. Set a budget with a slider and confirm purchases as they come home.
 

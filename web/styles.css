@@ -616,16 +616,39 @@ input.range-input[type="range"] {
 
 .plan-ranges {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(13.5rem, 100%), 1fr));
-  gap: .65rem 1.25rem;
+  gap: .7rem;
 }
+.plan-duration {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, auto);
+  align-items: center;
+  column-gap: .65rem;
+  border-top: 1px solid var(--line);
+  padding-top: .68rem;
+}
+.plan-duration label.range-field:has(.range-input) { display: contents; }
+.plan-duration .range-head { grid-area: 1 / 1; justify-content: start; }
+.plan-duration .range-input { grid-area: 2 / 1 / 3 / -1; }
+.plan-duration .range-bounds { grid-area: 3 / 1 / 4 / -1; }
+.plan-duration-cost {
+  grid-area: 1 / 2;
+  display: grid;
+  gap: .08rem;
+  background: var(--green-light);
+  border-radius: 10px;
+  padding: .42rem .63rem;
+  color: var(--forest);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.plan-duration-cost span { color: var(--muted); font-size: .76rem; }
+.plan-duration-cost strong { font-size: 1.02rem; font-variant-numeric: tabular-nums; }
 .plan-quick .section-head { align-items: center; }
 .plan-quick .section-head .quiet { margin-block: -.4rem; }
 .plan-coverage-pills { display: flex; flex-wrap: wrap; gap: .35rem; }
 .plan-coverage-pills .symbol { font-size: .95rem; }
 .plan-next .row-actions { align-items: stretch; }
-.goal-shortcuts { gap: .35rem; }
-.goal-shortcuts button[aria-pressed="true"], .stock-quick-picks button[aria-pressed="true"] {
+.stock-quick-picks button[aria-pressed="true"] {
   border-color: var(--green);
   background: var(--green-light);
 }
@@ -639,6 +662,7 @@ input.range-input[type="range"] {
 }
 .plan-estimate dt { color: var(--muted); font-size: .83rem; }
 .plan-estimate dd { font-size: 1.18rem; font-weight: 750; line-height: 1.28; }
+.plan-estimate dd .button { margin-inline-start: -.45rem; padding-inline: .45rem; font-size: .94rem; }
 .plan-estimate-note { font-size: .9rem; margin-top: .45rem; }
 .plan-section { padding-block: .24rem; }
 .plan-section > summary { min-height: 50px; }

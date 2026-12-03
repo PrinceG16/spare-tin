@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  applyStockChange, batchStatus, canonicalQuantity, dateEnd, forecast,
+  applyStockChange, batchStatus, budgetCoverage, canonicalQuantity, dateEnd, forecast,
   methodIssue, shopping, undoStockChange,
 } from '../web/engine.js';
 
@@ -414,4 +414,108 @@ test('the known-price subtotal excludes unchecked amounts and counts free saved 
   assert.equal(estimate.rows.find((row) => row.productId === 'crackers').costPence, 90);
   assert.equal(estimate.rows.find((row) => row.productId === 'dressing').costPence, 0);
   assert.equal(estimate.recommendation.purchases.some((purchase) => purchase.productId === 'crackers'), false);
+});
+
+test('budget coverage prices all packs for complete drinking days', () => {
+  const saved = state({
+    settings: { ...defaults, budgetPence: 800 }, meals: [],
+    offers: [{ id: 'water-two', productId: 'water', packSize: 2000, pricePence: 125 }],
+  });
+  const snapshot = structuredClone(saved);
+  const estimate = budgetCoverage(saved, { ...options, horizon: 14 });
+  assert.equal(estimate.mode, 'water');
+  assert.equal(estimate.stockDays, 2);
+  assert.equal(estimate.days, 4);
+  assert.equal(estimate.spendPence, 750);
+  assert.equal(estimate.purchases[0].packs, 6);
+  assert.equal(estimate.limitedBy, 'budget');
+  assert.equal(budgetCoverage(saved, { ...options, budgetPence: 374 }).days, 2);
+  assert.equal(budgetCoverage(saved, { ...options, budgetPence: 375 }).days, 3);
+  assert.equal(budgetCoverage(saved, { ...options, budgetPence: 0 }).days, 2);
+  assert.equal(budgetCoverage(saved, { ...options, budgetPence: null }), null);
+  assert.deepEqual(saved, snapshot);
+});
+
+test('budget coverage uses mixed prices and pack sizes when the combination costs less', () => {
+  const saved = state({
+    meals: [], batches: [],
+    offers: [
+      { id: 'water-four', productId: 'water', packSize: 4000, pricePence: 150 },
+      { id: 'water-two', productId: 'water', packSize: 2000, pricePence: 95 },
+    ],
+  });
+  const estimate = budgetCoverage(saved, { ...options, budgetPence: 250 });
+  assert.equal(estimate.days, 1);
+  assert.equal(estimate.spendPence, 245);
+  assert.deepEqual(estimate.purchases.map((purchase) => purchase.packSize).sort(), [2000, 4000]);
+});
+
+test('unchecked water and missing prices stay out of the budget estimate', () => {
+  const blank = state({ batches: [], stockKnown: [], meals: [], offers: [
+    { id: 'water-two', productId: 'water', packSize: 2000, pricePence: 125 },
+  ] });
+  const unknown = budgetCoverage(blank, { ...options, budgetPence: 500 });
+  assert.equal(unknown.days, null);
+  assert.equal(unknown.limitedBy, 'stock-check');
+  const unpriced = budgetCoverage(state({ meals: [] }), { ...options, budgetPence: 500 });
+  assert.equal(unpriced.days, 2);
+  assert.equal(unpriced.mode, 'water');
+  assert.equal(unpriced.limitedBy, 'unpriced');
+});
+
+test('joint budget coverage requires all priced shortages including shared preparation water', () => {
+  const saved = state({
+    settings: { ...defaults, sharedWater: true },
+    batches: [batch('water-stock', 'water', 5000), batch('beans-stock', 'beans', 200)],
+    meals: [
+      meal('breakfast'), meal('lunch'), meal('dinner', 'crackers', 100, method('none', 250)),
+    ],
+    offers: [
+      { id: 'water-two', productId: 'water', packSize: 2000, pricePence: 125 },
+      { id: 'crackers-one', productId: 'crackers', packSize: 100, pricePence: 75 },
+    ],
+  });
+  const complete = budgetCoverage(saved, { ...options, budgetPence: 200 });
+  assert.equal(complete.mode, 'joint');
+  assert.equal(complete.stockDays, 0);
+  assert.equal(complete.days, 1);
+  assert.equal(complete.spendPence, 200);
+  const short = budgetCoverage(saved, { ...options, budgetPence: 199 });
+  assert.equal(short.days, 0);
+  assert.equal(short.limitedBy, 'budget');
+  const withoutMealPrice = budgetCoverage({ ...saved, offers: saved.offers.slice(0, 1) }, { ...options, budgetPence: 200 });
+  assert.equal(withoutMealPrice.mode, 'joint');
+  assert.equal(withoutMealPrice.days, 0);
+  assert.equal(withoutMealPrice.limitedBy, 'unpriced');
+});
+
+test('budget coverage distinguishes an incomplete meal plan from an unavailable appliance', () => {
+  const plan = state({
+    meals: [meal('breakfast'), meal('lunch')],
+    offers: [{ id: 'water-two', productId: 'water', packSize: 2000, pricePence: 125 }],
+  });
+  assert.equal(budgetCoverage(plan, { ...options, budgetPence: 500 }).mode, 'water');
+  const restricted = {
+    ...plan,
+    settings: { ...plan.settings, restrictions: { powerCut: true } },
+    meals: [...plan.meals, meal('dinner', 'beans', 100, method('electricHob'))],
+  };
+  const estimate = budgetCoverage(restricted, { ...options, budgetPence: 500 });
+  assert.equal(estimate.mode, 'joint');
+  assert.equal(estimate.days, 0);
+  assert.equal(estimate.limitedBy, 'meal-plan');
+});
+
+test('budget coverage prices separate packs for wet meals without refrigeration', () => {
+  const plan = state({
+    settings: { ...defaults, appliances: { ...defaults.appliances, fridge: false } },
+    products: products.map((item) => item.id === 'beans' ? { ...item, openRefrigeration: true } : item),
+    batches: [batch('water-stock', 'water', 18000)],
+    offers: [{ id: 'beans-large', productId: 'beans', packSize: 400, pricePence: 100 }],
+  });
+  const estimate = budgetCoverage(plan, { ...options, budgetPence: 500 });
+  assert.equal(estimate.mode, 'joint');
+  assert.equal(estimate.days, 1);
+  assert.equal(estimate.spendPence, 300);
+  assert.equal(budgetCoverage(plan, { ...options, budgetPence: 600 }).days, 2);
 });
