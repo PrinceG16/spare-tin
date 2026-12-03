@@ -1,5 +1,7 @@
 # Spare Tin 1.0.0 for Android
 
+[Download the Android APK and checksum](https://github.com/PrinceG16/spare-tin/releases/tag/v1.0.0). The sideload preview uses the release build signed with the same development certificate as the APK from the original build.
+
 ## Verified household journey
 
 1. Start in guest mode. Choose **Help me build a stockpile** and enter two people and a three-day goal. At 3 litres per person per day, the drinking-water target is 18 litres.
@@ -19,7 +21,7 @@ The included sources and their checks are listed in the [catalogue notes](source
 
 - The 22 passing Node tests exercise coverage, independent outage settings, joint water allocation, pack arithmetic, budget ranking, dated batches, duplicate operations and backups.
 - Chromium checks used narrow mobile layouts, 200% zoom and keyboard navigation. An automated axe scan reported zero violations in its checked Plan, Shopping, My stockpile and setup forms. Browser tests exercised offline reopening, purchase confirmation, a real A4 PDF, a location search, batch changes, backup download and restore in a separate profile.
-- Android debug and unsigned production APKs built with the pinned Gradle wrapper. Release lint passed and the debug APK signature was verified.
+- Android debug and unsigned release APKs built with the pinned Gradle wrapper. Release lint passed. The downloadable APK was checked for alignment, signing and Android version metadata.
 - An Android 15 software emulator installed the app and opened its Activity in airplane mode. Its system WebView renderer crashed during Spare Tin startup, and the built-in WebView tester left a static offline control page blank. Spare Tin now recovers from renderer loss with one automatic retry and a native retry screen. Full Android rendering and hardware checks remain pending.
 
 Before public app-store distribution, use a production signing key and check the signed app on a physical Android phone. Include TalkBack and large text, Android print service and document provider behaviour, and any required store review. Check current retailer and guidance destinations against the [maintenance notes](sources.md).
