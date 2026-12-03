@@ -590,18 +590,20 @@ function firstDayNeeds(plan) {
   return byDay;
 }
 
-function projectPurchase(state, plan, purchases, today, byDay) {
+function touchesFirstShortage(purchases, firstShortage) {
+  return purchases.some((purchase) => firstShortage?.has(purchase.productId));
+}
+
+function projectPurchase(state, plan, purchases, today, firstShortage) {
   const additions = purchases.map(({ productId, packSize, packs }, index) => ({
     id: 'projected-' + index, productId, quantity: packSize * packs, packSize,
   }));
   const next = forecast({ ...state, batches: [...list(state.batches), ...additions] }, { today });
   const rest = new Map(next.gaps.map((gap) => [gap.productId, gap.quantity]));
   const bought = new Set(purchases.map((purchase) => purchase.productId));
-  const firstDay = [...byDay].find(([, amounts]) => amounts.size)?.[0];
-  const need = byDay.get(firstDay);
   return {
     waterDays: next.water.coveredDays, foodDays: next.food.coveredDays, jointDays: next.joint.coveredDays,
-    improvesFirstDay: Boolean(need && [...bought].some((id) => need.has(id))),
+    improvesFirstDay: touchesFirstShortage(purchases, firstShortage),
     coveredQuantity: plan.gaps.filter((gap) => bought.has(gap.productId)).reduce((sum, gap) =>
       sum + Math.max(0, gap.quantity - (rest.get(gap.productId) ?? 0)), 0),
   };
@@ -641,10 +643,15 @@ function recommend(rows, budgetPence, byDay, plan) {
   };
 }
 
-export function shopping(state, { today = localToday(), budgetPence = state.settings?.budgetPence ?? state.budgetPence ?? null } = {}) {
+export function shopping(state, {
+  today = localToday(),
+  budgetPence = state.settings?.budgetPence ?? state.budgetPence ?? null,
+  includeEffects = true,
+} = {}) {
   const plan = forecast(state, { today });
   const productMap = new Map(list(state.products).map((product) => [product.id, product]));
   const byDay = firstDayNeeds(plan);
+  const firstShortage = [...byDay.values()].find((amounts) => amounts.size);
   const rows = plan.gaps.flatMap((gap) => {
     const product = productMap.get(gap.productId);
     if (!product) return [];
@@ -666,8 +673,9 @@ export function shopping(state, { today = localToday(), budgetPence = state.sett
   const actualBudget = integer(budgetPence, null);
   const recommendation = recommend(rows, actualBudget, byDay, plan);
   if (recommendation) {
-    recommendation.effect = projectPurchase(state, plan, recommendation.purchases, today, byDay);
-    recommendation.partial ||= !recommendation.effect.improvesFirstDay;
+    recommendation.partial ||= !touchesFirstShortage(recommendation.purchases, firstShortage);
+    recommendation.effect = includeEffects
+      ? projectPurchase(state, plan, recommendation.purchases, today, firstShortage) : null;
   }
   for (const row of rows) {
     const recommended = recommendation?.purchases.find((purchase) => purchase.productId === row.productId);
@@ -675,16 +683,20 @@ export function shopping(state, { today = localToday(), budgetPence = state.sett
       : recommended ? row.choices.find((choice) => choice.offer?.id === recommended.offer?.id)
         : row.choices.find((choice) => choice.packSize === row.defaultPack);
     for (const choice of row.choices) {
-      choice.effect = projectPurchase(state, plan, [{ ...choice, productId: row.productId }], today, byDay);
+      choice.effect = includeEffects
+        ? projectPurchase(state, plan, [{ ...choice, productId: row.productId }], today, firstShortage) : null;
     }
     Object.assign(row, chosen ?? row.choices[0]);
     delete row.selectedPack;
     delete row.defaultPack;
   }
+  const checked = rows.filter((row) => !row.unchecked);
+  const priced = checked.filter((row) => row.costPence != null);
   return {
     rows, budgetPence: actualBudget, recommendation, forecast: plan,
-    pricedSubtotal: rows.filter((row) => !row.unchecked && row.costPence != null)
-      .reduce((total, row) => total + row.costPence, 0),
-    unknownCount: rows.filter((row) => !row.unchecked && row.costPence == null).length,
+    pricedSubtotal: priced.reduce((total, row) => total + row.costPence, 0),
+    pricedCount: priced.length,
+    unknownCount: checked.length - priced.length,
+    uncheckedCount: rows.length - checked.length,
   };
 }

@@ -1,6 +1,6 @@
 import * as catalogue from './catalogue.js';
 import { applyStockChange, dateEnd, shopping } from './engine.js';
-import { escape, formatDate, formatMoney, formatQuantity, icon } from './ui.js';
+import { escape, formatDate, formatMoney, formatQuantity, icon, quantityStepper, rangeField, showRangeValue, syncQuantityStepper } from './ui.js';
 
 const units = {
   ml: [['ml', 'mL', 1], ['l', 'Litres', 1_000]],
@@ -8,12 +8,18 @@ const units = {
   count: [['count', 'Items', 1]],
 };
 const maximumStoredAmount = 1_000_000_000;
+const unsetBudget = -100;
 
-function modelFor(ctx) {
-  return shopping(ctx.state, {
-    today: ctx.today,
-    budgetPence: ctx.state.settings.budgetPence ?? null,
-  });
+function modelFor(ctx, budgetPence = ctx.state.settings.budgetPence ?? null, includeEffects = true) {
+  return shopping(ctx.state, { today: ctx.today, budgetPence, includeEffects });
+}
+
+function budgetLabel(pence) {
+  return pence == null ? 'No budget set' : formatMoney(pence).replace(/\.00$/, '');
+}
+
+function budgetPosition(pence) {
+  return pence == null ? unsetBudget : Math.round(pence / 100) * 100;
 }
 
 function decimalAmount(value, scale, precision) {
@@ -89,23 +95,22 @@ function recommendationCard(ctx, model) {
     return `
       <section class="card shopping-summary stack" aria-labelledby="shopping-recommendation">
         <div class="section-head">
-          <h3 id="shopping-recommendation">${rec.partial ? 'What fits this shop' : 'Buy these first'}</h3>
-          <strong>${formatMoney(rec.costPence)}</strong>
+          <h2 id="shopping-recommendation">${rec.partial ? 'What fits this shop' : 'Buy these first'}</h2>
+          <strong>${formatMoney(rec.costPence)} estimated</strong>
         </div>
         <ul class="shopping-recommendation-list">${list.map(line => `<li>${escape(line)}</li>`).join('')}</ul>
         ${summary ? `<p class="muted">${escape(summary)}</p>` : ''}
         ${rec.partial ? '<p class="muted">More supplies are needed to complete another day.</p>' : ''}
-        <p class="muted">Based on saved shelf prices. Check the total at the shop.</p>
       </section>`;
   }
   if (!model.rows.length) return '';
-  const message = budget === 0
-    ? 'Keep the list for another shop, or review the meals you can make from your cupboard.'
-    : 'No priced purchase on this list fits your budget. Keep the list for the shop and check any missing prices.';
+  const pricedOptions = model.rows.some(row => !row.unchecked && row.choices.some(choice => choice.pricePence != null));
+  if (budget !== 0) return `<p class="muted shopping-budget-feedback">${pricedOptions
+    ? 'No priced purchase fits this budget.'
+    : 'Check your cupboard and add a shelf price to see what fits.'}</p>`;
   return `
     <section class="card stack" aria-labelledby="shopping-budget-help">
-      <h3 id="shopping-budget-help">${budget === 0 ? 'A £0 shop' : 'Work within your budget'}</h3>
-      <p class="muted">${escape(message)}</p>
+      <h2 id="shopping-budget-help">A £0 shop</h2>
       <button type="button" class="button secondary" data-shopping-action="plan">${typeof ctx.printPlan === 'function' ? 'Print plan and list' : 'See printable plan'}</button>
     </section>`;
 }
@@ -158,9 +163,8 @@ function shoppingRow(ctx, row, forecast) {
         <h3 id="shop-name-${id}">${escape(row.product.name)}</h3>
         <span class="status">${escape(cost)}</span>
       </div>
-      ${row.unchecked ? '<p class="muted">Stock still to check. This is the amount to look for.</p>' : ''}
       <dl class="shopping-measures">
-        <div><dt>Needed</dt><dd>${escape(formatQuantity(row.quantity, unit))}</dd></div>
+        <div><dt>${row.unchecked ? 'Check cupboard for' : 'Needed'}</dt><dd>${escape(formatQuantity(row.quantity, unit))}</dd></div>
         <div><dt>Pack choice</dt><dd>${escape(pack)}</dd></div>
         <div><dt>Left over</dt><dd>${row.packSize ? escape(formatQuantity(row.extra, unit)) : '—'}</dd></div>
       </dl>
@@ -169,15 +173,16 @@ function shoppingRow(ctx, row, forecast) {
       ${effect && !row.unchecked ? `<p class="muted">${escape(effect)}</p>` : ''}
       <div class="shopping-row-actions">
         <button type="button" class="button primary" id="shop-purchase-${id}" data-shopping-action="purchase" data-product-id="${id}">Record purchase</button>
-        <button type="button" class="button quiet" id="shop-mark-${id}" data-shopping-action="mark" data-product-id="${id}" aria-pressed="${planned}">${planned ? 'Planned' : 'Mark as planned'}</button>
+        ${row.pricePence == null ? `<button type="button" class="button secondary" id="shop-price-${id}" data-shopping-action="price" data-product-id="${id}">Set shelf price</button>` : ''}
       </div>
       <details>
-        <summary>Pack, price and shop links</summary>
+        <summary>${planned ? 'Planned · ' : ''}Pack, price and shop links</summary>
         <div class="stack">
           ${priceDetails(row)}
           ${otherChoices.length ? `<ul class="shopping-recommendation-list">${otherChoices.map(choice => `<li>${choice.packs} × ${escape(formatQuantity(choice.packSize, unit))} · ${formatMoney(choice.costPence)} saved total</li>`).join('')}</ul>` : ''}
-          <div>
-            <button type="button" class="button secondary" id="shop-pack-${id}" data-shopping-action="pack" data-product-id="${id}">Choose pack or enter shelf price</button>
+          <div class="shopping-row-actions">
+            <button type="button" class="button secondary" id="shop-pack-${id}" data-shopping-action="pack" data-product-id="${id}">Edit pack and price</button>
+            <button type="button" class="button quiet" id="shop-mark-${id}" data-shopping-action="mark" data-product-id="${id}" aria-pressed="${planned}">${planned ? 'Planned' : 'Mark as planned'}</button>
           </div>
           ${linkList(ctx, row)}
         </div>
@@ -185,40 +190,17 @@ function shoppingRow(ctx, row, forecast) {
     </article>`;
 }
 
-export function renderShopping(ctx) {
-  const model = modelFor(ctx);
+function shoppingResults(ctx, model) {
   const count = model.rows.length;
-  const pricedCount = model.rows.filter(row => !row.unchecked && row.costPence != null).length;
   return `
-    <div class="stack shopping-view">
-      <header class="section-head">
-        <h1>Next shop</h1>
-        ${count ? `<button type="button" class="button secondary" data-shopping-action="copy">${icon('copy')} Copy list</button>` : ''}
-      </header>
-      <section class="card shopping-summary stack" aria-labelledby="shopping-budget">
-        <div>
-          <h2 id="shopping-budget">Shop budget</h2>
-          <p class="muted">Use saved shelf prices to decide what to buy first.</p>
-        </div>
-        <form id="shopping-budget-form">
-          <div class="stack inline-form">
-            <label for="shopping-budget-amount">I can spend this shop (£)
-              <input id="shopping-budget-amount" name="budget" type="text" inputmode="decimal" value="${moneyInput(model.budgetPence)}" placeholder="0.00" autocomplete="off" aria-describedby="shopping-budget-error">
-            </label>
-            <button type="submit" id="save-shopping-budget" class="button primary">Save budget</button>
-          </div>
-          <p id="shopping-budget-error" class="error" role="alert" hidden></p>
-          ${model.budgetPence != null ? '<button type="button" class="button quiet" data-shopping-action="clear-budget">Clear budget</button>' : ''}
-        </form>
-        ${pricedCount > 0 ? `<p><strong>${formatMoney(model.pricedSubtotal)}</strong> ${model.unknownCount ? 'partial subtotal' : 'saved shelf price subtotal'}</p>` : ''}
-        ${model.unknownCount ? `<p class="muted">${model.unknownCount} ${model.unknownCount === 1 ? 'item needs a price' : 'items need prices'}.</p>` : ''}
-      </section>
       ${recommendationCard(ctx, model)}
       <section class="stack" aria-labelledby="shopping-list">
         <div class="section-head">
           <h2 id="shopping-list">To buy</h2>
           <span class="muted">${count} ${count === 1 ? 'item' : 'items'}</span>
         </div>
+        ${model.pricedCount ? `<p><strong>${formatMoney(model.pricedSubtotal)}</strong> ${model.unknownCount || model.uncheckedCount ? 'partial subtotal' : 'estimated subtotal'}</p>` : ''}
+        ${model.unknownCount ? `<p class="muted">${model.unknownCount} ${model.unknownCount === 1 ? 'item needs a price' : 'items need prices'}.</p>` : ''}
         ${model.rows.map(row => shoppingRow(ctx, row, model.forecast)).join('')}
         ${!count ? `
           <div class="card empty stack">
@@ -226,7 +208,30 @@ export function renderShopping(ctx) {
             <p class="muted">${ctx.state.settings.people ? 'When your stock or plan changes, anything you need to buy will show up here.' : 'Set a household target to see what to buy, or add the supplies you already have.'}</p>
             <div><button type="button" class="button secondary" data-shopping-action="go-plan">Open Plan</button></div>
           </div>` : ''}
+      </section>`;
+}
+
+export function renderShopping(ctx) {
+  const model = modelFor(ctx);
+  const maximum = Math.max(10_000, Math.ceil((model.budgetPence ?? 0) / 1000) * 1000);
+  return `
+    <div class="stack shopping-view">
+      <header class="section-head">
+        <h1>Next shop</h1>
+        ${model.rows.length ? `<button type="button" class="button secondary" data-shopping-action="copy">${icon('copy')} Copy list</button>` : ''}
+      </header>
+      <section class="card shopping-budget-controls stack" aria-label="Shop budget">
+        ${rangeField({
+          name: 'shop-budget', label: 'Shop budget', value: budgetPosition(model.budgetPence),
+          min: unsetBudget, max: maximum, step: 100, display: budgetLabel(model.budgetPence),
+          minLabel: 'No budget', maxLabel: budgetLabel(maximum),
+        })}
+        <div class="shopping-tools">
+          <button type="button" class="button quiet" id="shop-exact-budget" data-shopping-action="exact-budget">Exact amount</button>
+          <button type="button" class="button quiet" data-shopping-action="clear-budget" ${model.budgetPence == null ? 'hidden' : ''}>Clear budget</button>
+        </div>
       </section>
+      <div class="stack shopping-results">${shoppingResults(ctx, model)}</div>
     </div>`;
 }
 
@@ -267,35 +272,46 @@ function showError(form, message, field) {
   }
 }
 
-function choosePack(ctx, row) {
+function choosePack(ctx, row, focusPrice = false) {
   const id = row.productId;
   const links = shoppingLinks(id, ctx.state.settings.nation, ctx.today).filter(link => link.packSize);
   const knownSizes = [...new Set([
     row.product.packSize, row.packSize, ...links.map(link => link.packSize),
     ...(ctx.state.offers ?? []).filter(offer => offer.productId === id).map(offer => offer.packSize),
   ].filter(Boolean))].sort((a, b) => a - b);
-  ctx.showDialog(`Pack and price · ${row.product.name}`, `
-    <form id="shopping-pack-form" class="stack">
-      ${knownSizes.length > 1 ? `
-        <label for="shop-known-packs">Known pack sizes
-          <select id="shop-known-packs">
-            <option value="">Enter a pack size</option>
-            ${knownSizes.map(size => `<option value="${size}" ${size === row.packSize ? 'selected' : ''}>${escape(formatQuantity(size, row.product.unit))}</option>`).join('')}
-          </select>
-        </label>` : ''}
-      ${packFields(row, row.packSize, 'shop-pack')}
+  ctx.showDialog(`${focusPrice ? 'Set shelf price' : 'Pack and price'} · ${row.product.name}`, `
+    <form id="shopping-pack-form" class="stack" novalidate>
       <label for="shop-pack-price">Shelf price per pack (£)
-        <input id="shop-pack-price" name="price" type="text" inputmode="decimal" value="${moneyInput(row.pricePence)}" placeholder="Optional" autocomplete="off">
+        <input id="shop-pack-price" name="price" type="text" inputmode="decimal" value="${moneyInput(row.pricePence)}" placeholder="Optional" autocomplete="off" aria-describedby="shop-price-pack-amount" ${focusPrice ? 'autofocus' : ''}>
       </label>
-      <label for="shop-pack-retailer">Shop name
-        <input id="shop-pack-retailer" name="retailer" type="text" value="${escape(row.offer?.retailer ?? '')}" placeholder="Optional" maxlength="120">
-      </label>
-      <p class="muted">Leave the price blank to check it at the shop. Saved prices are dated when you record or change them.</p>
+      <p class="muted" id="shop-price-pack-amount"></p>
+      <details ${focusPrice ? '' : 'open'}>
+        <summary>Pack size and shop name</summary>
+        <div class="stack">
+          ${knownSizes.length > 1 ? `
+            <label for="shop-known-packs">Known pack sizes
+              <select id="shop-known-packs">
+                <option value="">Enter a pack size</option>
+                ${knownSizes.map(size => `<option value="${size}" ${size === row.packSize ? 'selected' : ''}>${escape(formatQuantity(size, row.product.unit))}</option>`).join('')}
+              </select>
+            </label>` : ''}
+          ${packFields(row, row.packSize, 'shop-pack')}
+          <label for="shop-pack-retailer">Shop name
+            <input id="shop-pack-retailer" name="retailer" type="text" value="${escape(row.offer?.retailer ?? '')}" placeholder="Optional" maxlength="120">
+          </label>
+        </div>
+      </details>
       <p class="error" role="alert" hidden></p>
-      <button type="submit" class="button primary">Save pack</button>
+      <button type="submit" class="button primary">${focusPrice ? 'Save price' : 'Save pack'}</button>
     </form>
   `, content => {
     const form = content.querySelector('form');
+    const packAmount = content.querySelector('#shop-price-pack-amount');
+    const showPackAmount = () => {
+      const size = formPack(new FormData(form), row);
+      packAmount.textContent = size ? `Price for one ${formatQuantity(size, row.product.unit)} pack.` : 'Enter the size of one pack.';
+    };
+    showPackAmount();
     let displayedOffer = row.offer;
     content.querySelector('#shop-known-packs')?.addEventListener('change', event => {
       const size = Number(event.target.value);
@@ -307,6 +323,7 @@ function choosePack(ctx, row) {
       displayedOffer = saved;
       form.elements.price.value = moneyInput(saved?.pricePence);
       form.elements.retailer.value = saved?.retailer ?? '';
+      showPackAmount();
     });
     const clearPriceOnPackChange = () => {
       const changed = displayedOffer && formPack(new FormData(form), row) !== displayedOffer.packSize;
@@ -319,11 +336,14 @@ function choosePack(ctx, row) {
     };
     form.elements.packSize.addEventListener('change', clearPriceOnPackChange);
     form.elements.packUnit.addEventListener('change', clearPriceOnPackChange);
+    form.elements.packSize.addEventListener('input', showPackAmount);
+    form.elements.packUnit.addEventListener('change', showPackAmount);
     form.addEventListener('submit', event => {
       event.preventDefault();
       const data = new FormData(form);
       const packSize = formPack(data, row);
       if (!packSize) {
+        form.querySelector('details').open = true;
         showError(form, 'Enter a positive pack size in a compatible unit.', form.elements.packSize);
         return;
       }
@@ -353,7 +373,7 @@ function choosePack(ctx, row) {
       });
       if (saved === false) return;
       ctx.closeDialog();
-      ctx.toast('Pack saved.');
+      ctx.toast(pricePence == null ? 'Pack saved.' : 'Shelf price saved.');
     });
   });
 }
@@ -361,21 +381,26 @@ function choosePack(ctx, row) {
 function recordPurchase(ctx, row) {
   const operationId = crypto.randomUUID();
   const batchId = crypto.randomUUID();
+  const countLimit = Math.floor(maximumStoredAmount / (row.packSize || 1));
   let recorded = false;
   ctx.showDialog(`Record purchase · ${row.product.name}`, `
-    <form id="shopping-purchase-form" class="stack">
-      <label for="shop-purchase-count">How many packs came home?
-        <input id="shop-purchase-count" name="packCount" type="number" inputmode="numeric" min="1" step="1" value="${row.packs || 1}" required>
-      </label>
-      ${packFields(row, row.packSize, 'shop-purchase')}
-      <label for="shop-purchase-price">Actual total paid (£)
-        <input id="shop-purchase-price" name="price" type="text" inputmode="decimal" placeholder="Optional" autocomplete="off">
-      </label>
-      <label for="shop-purchase-location">Storage location
-        <input id="shop-purchase-location" name="location" type="text" placeholder="e.g. Cupboard or hall box" maxlength="120">
-      </label>
+    <form id="shopping-purchase-form" class="stack" novalidate>
+      ${quantityStepper({ name: 'packCount', label: 'Packs bought', value: Math.min(row.packs || 1, countLimit), max: countLimit })}
+      <output class="purchase-preview" aria-live="polite" aria-atomic="true"></output>
+      <button type="submit" class="button primary">Confirm purchase</button>
+      <p class="error" role="alert" hidden></p>
       <details>
-        <summary>Add the printed date</summary>
+        <summary>Change pack size</summary>
+        ${packFields(row, row.packSize, 'shop-purchase')}
+      </details>
+      <details>
+        <summary>Location, actual price and printed date</summary>
+        <label for="shop-purchase-location">Storage location
+          <input id="shop-purchase-location" name="location" type="text" placeholder="e.g. Cupboard or hall box" maxlength="120">
+        </label>
+        <label for="shop-purchase-price">Actual total paid (£)
+          <input id="shop-purchase-price" name="price" type="text" inputmode="decimal" placeholder="Optional" autocomplete="off">
+        </label>
         <div class="field-grid">
           <label for="shop-purchase-date-type">Date type
             <select id="shop-purchase-date-type" name="dateType">
@@ -391,11 +416,36 @@ function recordPurchase(ctx, row) {
           </label>
         </div>
       </details>
-      <p class="error" role="alert" hidden></p>
-      <button type="submit" class="button primary">Confirm purchase</button>
     </form>
   `, content => {
     const form = content.querySelector('form');
+    const preview = form.querySelector('output');
+    const count = form.elements.packCount;
+    const showPurchase = () => {
+      const data = new FormData(form);
+      const packSize = formPack(data, row);
+      const packCount = count.valueAsNumber;
+      const quantity = packSize * packCount;
+      count.max = packSize ? Math.floor(maximumStoredAmount / packSize) : countLimit;
+      syncQuantityStepper(count);
+      if (!packSize || !Number.isSafeInteger(packCount) || packCount < 1 || quantity > maximumStoredAmount) {
+        preview.textContent = 'Enter a valid pack quantity.';
+        return;
+      }
+      const price = moneyAmount(form.elements.price.value);
+      const offer = ctx.state.offers.find(candidate =>
+        candidate.productId === row.productId && candidate.packSize === packSize && candidate.pricePence != null);
+      const estimatedCost = offer ? packCount * offer.pricePence : null;
+      const estimate = Number.isSafeInteger(estimatedCost) ? formatMoney(estimatedCost) + ' estimated' : 'Check price at shop';
+      const cost = price == null ? estimate : `${formatMoney(price)} paid`;
+      const unit = row.product.unit;
+      preview.innerHTML = `<strong>${formatQuantity(quantity, unit)} total</strong>
+        <span>${packCount} × ${formatQuantity(packSize, unit)} · ${escape(cost)}</span>`;
+    };
+    showPurchase();
+    for (const field of [count, form.elements.packSize, form.elements.packUnit, form.elements.price]) {
+      field.addEventListener('input', showPurchase);
+    }
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (recorded) return;
@@ -407,19 +457,21 @@ function recordPurchase(ctx, row) {
         return;
       }
       if (!packSize || packCount * packSize > maximumStoredAmount) {
+        form.elements.packSize.closest('details').open = true;
         showError(form, 'Enter a positive pack size in a compatible unit.', form.elements.packSize);
         return;
       }
       const entered = String(data.get('price')).trim();
       const actualPricePence = entered ? moneyAmount(entered) : null;
       if (entered && actualPricePence === null) {
+        form.elements.price.closest('details').open = true;
         showError(form, 'Enter pounds and up to two digits after the decimal point.', form.elements.price);
         return;
       }
       const dateType = String(data.get('dateType'));
       const date = String(data.get('date')).trim();
       if ((dateType || date) && !(dateType && dateEnd(date))) {
-        form.querySelector('details').open = true;
+        form.elements.dateType.closest('details').open = true;
         showError(form, 'Choose a date type and enter a real date or month.', dateType ? form.elements.date : form.elements.dateType);
         return;
       }
@@ -470,6 +522,33 @@ export function copyShoppingText(model) {
   return ['Spare Tin · Next shop', ...lines].join('\n');
 }
 
+function editExactBudget(ctx, budget) {
+  ctx.showDialog('Exact shop budget', `
+    <form class="stack">
+      <label>Budget in pounds (£)
+        <input name="budget" type="text" inputmode="decimal" value="${moneyInput(budget)}" placeholder="0.00" autocomplete="off" autofocus>
+      </label>
+      <p class="error" role="alert" hidden></p>
+      <button type="submit" class="button primary">Save budget</button>
+    </form>
+  `, content => {
+    const form = content.querySelector('form');
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const field = form.elements.budget;
+      const pence = moneyAmount(field.value);
+      if (pence == null) {
+        showError(form, 'Enter a budget of £0 or more, using up to two decimal places.', field);
+        return;
+      }
+      if (ctx.commit(draft => { draft.settings.budgetPence = pence; }) !== false) {
+        ctx.closeDialog();
+        ctx.toast('Budget saved.');
+      }
+    });
+  });
+}
+
 export function bindShopping(ctx) {
   const focusedProduct = ctx.ui.shoppingProduct;
   delete ctx.ui.shoppingProduct;
@@ -480,56 +559,90 @@ export function bindShopping(ctx) {
       target.scrollIntoView({ block: 'center' });
     });
   }
-  const form = ctx.root.querySelector('#shopping-budget-form');
-  form?.addEventListener('submit', event => {
-    event.preventDefault();
-    const field = form.elements.budget;
-    const raw = field.value.trim();
-    const pence = raw ? moneyAmount(raw) : null;
-    if (raw && pence === null) {
-      showError(form, 'Enter a budget of £0 or more, using up to two decimal places.', field);
-      return;
+  const view = ctx.root.querySelector('.shopping-view');
+  const slider = view.querySelector('#range-shop-budget');
+  const results = view.querySelector('.shopping-results');
+  const clear = view.querySelector('[data-shopping-action="clear-budget"]');
+  let savedBudget = ctx.state.settings.budgetPence ?? null;
+  let visibleBudget = savedBudget;
+  let model;
+  let previewFrame;
+  const selectedBudget = () => slider.valueAsNumber < 0 ? null : slider.valueAsNumber;
+
+  const updateBudgetLabel = budget => {
+    showRangeValue(slider, budgetLabel(budget));
+    clear.hidden = budget == null;
+  };
+  const showBudgetResults = (includeEffects) => {
+    const openRows = new Set([...results.querySelectorAll('.shopping-row details[open]')].map(entry => entry.closest('article').id));
+    model = modelFor(ctx, visibleBudget, includeEffects);
+    results.innerHTML = shoppingResults(ctx, model);
+    for (const details of results.querySelectorAll('.shopping-row details')) {
+      details.open = openRows.has(details.closest('article').id);
     }
-    if (ctx.commit(draft => { draft.settings.budgetPence = pence; }) !== false) {
-      ctx.toast(pence == null ? 'Budget cleared.' : 'Budget saved.');
-    }
-  });
-  for (const button of ctx.root.querySelectorAll('[data-shopping-action]')) {
-    button.addEventListener('click', () => {
-      const action = button.dataset.shoppingAction;
-      if (action === 'copy') {
-        ctx.copyText(copyShoppingText(modelFor(ctx)));
-        return;
-      }
-      if (action === 'plan' || action === 'go-plan') {
-        if (action === 'plan' && typeof ctx.printPlan === 'function') ctx.printPlan();
-        else ctx.go('plan');
-        return;
-      }
-      if (action === 'clear-budget') {
-        if (ctx.commit(draft => { draft.settings.budgetPence = null; }) !== false) {
-          ctx.root.querySelector('#shopping-budget-amount').focus();
-          ctx.toast('Budget cleared.');
-        }
-        return;
-      }
-      const id = button.dataset.productId;
-      const row = modelFor(ctx).rows.find(candidate => candidate.productId === id);
-      if (!row) return;
-      if (action === 'purchase') recordPurchase(ctx, row);
-      if (action === 'pack') choosePack(ctx, row);
-      if (action === 'mark') {
-        const planned = ctx.state.shoppingPlanned?.[id] !== true;
-        if (ctx.commit(draft => { draft.shoppingPlanned = { ...draft.shoppingPlanned, [id]: planned }; }) !== false) {
-          ctx.toast(planned ? 'Marked for your next shop.' : 'Removed from your next-shop picks.');
-        }
-      }
+  };
+  const saveBudget = budget => {
+    window.cancelAnimationFrame(previewFrame);
+    const saved = budget === savedBudget ||
+      ctx.commit(draft => { draft.settings.budgetPence = budget; }, { render: false }) !== false;
+    if (saved) savedBudget = budget;
+    visibleBudget = savedBudget;
+    slider.value = budgetPosition(savedBudget);
+    updateBudgetLabel(savedBudget);
+    showBudgetResults(true);
+    return saved;
+  };
+  slider.addEventListener('input', () => {
+    visibleBudget = selectedBudget();
+    updateBudgetLabel(visibleBudget);
+    window.cancelAnimationFrame(previewFrame);
+    previewFrame = window.requestAnimationFrame(() => {
+      if (slider.isConnected) showBudgetResults(false);
     });
-  }
-  for (const link of ctx.root.querySelectorAll('[data-shop-link]')) {
-    link.addEventListener('click', event => {
+  });
+  slider.addEventListener('change', () => saveBudget(selectedBudget()));
+
+  view.addEventListener('click', event => {
+    const link = event.target.closest('[data-shop-link]');
+    if (link) {
       event.preventDefault();
       ctx.openLink(link.href);
-    });
-  }
+      return;
+    }
+    const button = event.target.closest('[data-shopping-action]');
+    if (!button) return;
+    const action = button.dataset.shoppingAction;
+    if (action === 'exact-budget') {
+      editExactBudget(ctx, savedBudget);
+      return;
+    }
+    if (action === 'clear-budget') {
+      if (saveBudget(null)) {
+        slider.focus();
+        ctx.toast('Budget cleared.');
+      }
+      return;
+    }
+    if (action === 'plan' || action === 'go-plan') {
+      if (action === 'plan' && typeof ctx.printPlan === 'function') ctx.printPlan();
+      else ctx.go('plan');
+      return;
+    }
+    const currentModel = model ??= modelFor(ctx, visibleBudget);
+    if (action === 'copy') {
+      ctx.copyText(copyShoppingText(currentModel));
+      return;
+    }
+    const id = button.dataset.productId;
+    const row = currentModel.rows.find(candidate => candidate.productId === id);
+    if (!row) return;
+    if (action === 'purchase') recordPurchase(ctx, row);
+    if (action === 'pack' || action === 'price') choosePack(ctx, row, action === 'price');
+    if (action === 'mark') {
+      const planned = ctx.state.shoppingPlanned?.[id] !== true;
+      if (ctx.commit(draft => { draft.shoppingPlanned = { ...draft.shoppingPlanned, [id]: planned }; }) !== false) {
+        ctx.toast(planned ? 'Marked for your next shop.' : 'Removed from your next-shop picks.');
+      }
+    }
+  });
 }

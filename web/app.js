@@ -4,7 +4,7 @@ import { renderStock, bindStock } from './stock.js';
 import { renderShopping, bindShopping } from './shopping.js';
 import { printContents } from './print.js';
 import { backupText, eraseState, freshState, loadState, readBackup, saveState, maxBackupBytes } from './state.js';
-import { escape, formatDate, localDate } from './ui.js';
+import { escape, formatDate, localDate, syncQuantityStepper } from './ui.js';
 
 const screens = {
   plan: [renderPlan, bindPlan],
@@ -300,6 +300,20 @@ async function setUpOffline() {
 
 document.querySelector('#device-settings').addEventListener('click', deviceSettings);
 document.querySelector('#close-dialog').addEventListener('click', closeDialog);
+
+document.addEventListener('input', event => {
+  if (event.target.matches('input[data-stepper]')) syncQuantityStepper(event.target);
+});
+
+document.addEventListener('click', event => {
+  const control = event.target.closest('button[data-step]');
+  if (!control || control.getAttribute('aria-disabled') === 'true') return;
+  const input = control.closest('.quantity-stepper').querySelector('input');
+  if (control.dataset.step === '-1') input.stepDown();
+  else input.stepUp();
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+});
 
 document.addEventListener('click', event => {
   if (event.defaultPrevented || event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;

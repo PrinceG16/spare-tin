@@ -542,3 +542,115 @@ details > p + p { margin-top: .75rem; }
 .stock-filters.stack { display: grid; }
 .stock-hero.section-head { display: flex; }
 .form-error { color: var(--error); font-weight: 650; }
+
+/* The native range and number inputs keep their keyboard and assistive controls. */
+label.range-field:has(.range-input) {
+  display: grid;
+  align-content: start;
+  gap: 0;
+  min-width: 0;
+}
+.range-head, .range-bounds {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .2rem .5rem;
+}
+.range-value {
+  color: var(--forest);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+input.range-input[type="range"] {
+  display: block;
+  appearance: auto;
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+.range-bounds { color: var(--muted); font-size: .79rem; font-weight: 550; }
+.quantity-stepper { display: grid; gap: .3rem; }
+.quantity-stepper-label { font-weight: 650; }
+.quantity-stepper-controls {
+  display: grid;
+  grid-template-columns: 48px minmax(3.25rem, 5rem) 48px;
+  width: fit-content;
+  max-width: 100%;
+}
+.quantity-stepper-controls button {
+  width: 48px;
+  min-height: 48px;
+  padding: 0;
+  border-color: #aab5a8;
+  background: var(--green-light);
+  color: var(--forest);
+  font-size: 1.5rem;
+  line-height: 1;
+}
+.quantity-stepper-controls button:first-child { border-radius: 11px 0 0 11px; }
+.quantity-stepper-controls button:last-child { border-radius: 0 11px 11px 0; }
+.quantity-stepper-controls button[aria-disabled="true"] {
+  background: var(--paper);
+  color: var(--muted);
+  cursor: default;
+}
+.quantity-stepper-controls button:not([aria-disabled="true"]):hover { background: var(--lime); }
+.quantity-stepper-controls input[type="number"] {
+  appearance: textfield;
+  border-inline: 0;
+  border-radius: 0;
+  text-align: center;
+  padding-inline: .25rem;
+  font-weight: 750;
+}
+.quantity-stepper-controls input::-webkit-inner-spin-button,
+.quantity-stepper-controls input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+
+.plan-ranges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13.5rem, 100%), 1fr));
+  gap: .65rem 1.25rem;
+}
+.plan-quick .section-head { align-items: center; }
+.plan-quick .section-head .quiet { margin-block: -.4rem; }
+.plan-coverage-pills { display: flex; flex-wrap: wrap; gap: .35rem; }
+.plan-coverage-pills .symbol { font-size: .95rem; }
+.plan-next .row-actions { align-items: stretch; }
+.goal-shortcuts { gap: .35rem; }
+.goal-shortcuts button[aria-pressed="true"], .stock-quick-picks button[aria-pressed="true"] {
+  border-color: var(--green);
+  background: var(--green-light);
+}
+.plan-estimate {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+  gap: .55rem;
+  padding: .65rem .8rem;
+  border-radius: 12px;
+  background: var(--green-light);
+}
+.plan-estimate dt { color: var(--muted); font-size: .83rem; }
+.plan-estimate dd { font-size: 1.18rem; font-weight: 750; line-height: 1.28; }
+.plan-estimate-note { font-size: .9rem; margin-top: .45rem; }
+.plan-section { padding-block: .24rem; }
+.plan-section > summary { min-height: 50px; }
+.plan-detail-body { padding-bottom: .9rem; }
+.purchase-preview, .stock-quantity-preview {
+  padding: .6rem .75rem;
+  border-radius: 10px;
+  background: var(--green-light);
+  color: var(--forest);
+  font-weight: 700;
+}
+.purchase-preview:empty, .stock-quantity-preview:empty { display: none; }
+.stock-extra { padding-block: .05rem; border-top: 1px solid var(--line); }
+.stock-extra[open] { padding-bottom: .55rem; }
+.shopping-budget-feedback { font-size: .94rem; }

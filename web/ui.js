@@ -48,6 +48,45 @@ export function icon(name) {
   return symbol ? `<span class="symbol" aria-hidden="true">${symbol}</span>` : '';
 }
 
+export function rangeField({
+  name, label, value, min, max, step = 1, display = String(value), minLabel, maxLabel,
+}) {
+  return `<label class="range-field">
+    <span class="range-head"><span>${escape(label)}</span><span class="range-value" aria-hidden="true">${escape(display)}</span></span>
+    <input class="range-input" type="range" id="range-${escape(name)}" name="${escape(name)}"
+      aria-label="${escape(label)}" aria-valuetext="${escape(display)}"
+      min="${min}" max="${max}" step="${step}" value="${value}">
+    ${minLabel != null && maxLabel != null ? `<span class="range-bounds" aria-hidden="true">
+      <span>${escape(minLabel)}</span><span>${escape(maxLabel)}</span>
+    </span>` : ''}
+  </label>`;
+}
+
+export function showRangeValue(input, display) {
+  input.setAttribute('aria-valuetext', display);
+  input.closest('.range-field').querySelector('.range-value').textContent = display;
+}
+
+export function quantityStepper({ name, label, value = 1, min = 1, max = 999, step = 1 }) {
+  return `<div class="quantity-stepper">
+    <span class="quantity-stepper-label" aria-hidden="true">${escape(label)}</span>
+    <div class="quantity-stepper-controls">
+      <button type="button" data-step="-1" aria-label="Decrease ${escape(label)}"
+        aria-disabled="${value <= min}">−</button>
+      <input data-stepper type="number" name="${escape(name)}" value="${value}" min="${min}" max="${max}"
+        step="${step}" inputmode="${Number.isInteger(step) ? 'numeric' : 'decimal'}" aria-label="${escape(label)}" required>
+      <button type="button" data-step="1" aria-label="Increase ${escape(label)}"
+        aria-disabled="${value >= max}">+</button>
+    </div>
+  </div>`;
+}
+
+export function syncQuantityStepper(input) {
+  const stepper = input.closest('.quantity-stepper');
+  stepper.querySelector('[data-step="-1"]').setAttribute('aria-disabled', String(input.valueAsNumber <= Number(input.min)));
+  stepper.querySelector('[data-step="1"]').setAttribute('aria-disabled', String(input.valueAsNumber >= Number(input.max)));
+}
+
 export function localDate(now = new Date()) {
   const month = String(now.getMonth() + 1).padStart(2, '0');
   const day = String(now.getDate()).padStart(2, '0');

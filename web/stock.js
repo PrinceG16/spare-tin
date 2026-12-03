@@ -1,6 +1,6 @@
 import { categories, guidance } from './catalogue.js';
 import { applyStockChange, batchStatus, canonicalQuantity, dateEnd, undoStockChange } from './engine.js';
-import { escape, formatQuantity, formatDate, icon } from './ui.js';
+import { escape, formatQuantity, formatDate, icon, quantityStepper, rangeField, showRangeValue } from './ui.js';
 
 const dateTypes = {
   'use-by': 'Use-by',
@@ -12,6 +12,7 @@ const dateTypes = {
 const conditions = ['Working', 'Needs checking', 'Needs replacing'];
 const equipmentKinds = new Set(['equipment', 'stove', 'generator', 'petrol']);
 const reviewedPriority = ['replace', 'review-quality', 'check-equipment', 'use-first'];
+const commonItems = [['water', 'Drinking water'], ['toilet-roll', 'Toilet rolls'], ['bin-bags', 'Bin bags'], ['torch', 'Torch']];
 const nationalNames = {
   england: 'England', scotland: 'Scotland', wales: 'Wales', 'northern-ireland': 'Northern Ireland',
 };
@@ -62,6 +63,7 @@ function categoryButtons(ctx, products) {
   const selected = ctx.ui.stockCategory || '';
   const counts = new Map();
   for (const item of products) counts.set(item.category, (counts.get(item.category) || 0) + 1);
+  if (counts.size < 2 && !selected) return '';
   const pairs = [['', 'All items', products.length]];
   for (const category of categories) {
     if (counts.has(category.id)) pairs.push([category.id, category.name, counts.get(category.id)]);
@@ -69,6 +71,12 @@ function categoryButtons(ctx, products) {
   return `<div class="category-strip row-actions" role="group" aria-label="Filter by category">${pairs.map(([id, label, count]) =>
     `<button type="button" class="button ${selected === id ? 'secondary' : 'quiet'}" data-stock-category="${escape(id)}"
       aria-pressed="${selected === id}">${escape(label)} <span>${count}</span></button>`).join('')}</div>`;
+}
+
+function commonPicks(items, attribute) {
+  const available = new Set(items.map(product => product.id));
+  return commonItems.filter(([id]) => available.has(id)).map(([id, label]) =>
+    `<button class="button secondary" type="button" ${attribute}="${id}">${icon('plus')} ${escape(label)}</button>`).join('');
 }
 
 function dateText(value) {
@@ -157,6 +165,9 @@ function itemMarkup(ctx, product, batches) {
     : product.target > 0
       ? `<p class="muted">${escape(quantityLabel(product, usable))} of ${escape(quantityLabel(product, product.target))} ${isEquipment(product) ? 'working and ready' : 'usable and ready'}</p>`
       : '';
+  const targetAction = ['manual', 'stove', 'generator', 'petrol'].includes(product.kind)
+    ? '' : stockActions('target', 'Set target', product.id);
+  const advice = equipmentGuidance(ctx, product);
   return `<article class="card inventory-card" data-stock-item="${escape(product.id)}">
     <div class="section-head">
       <div>
@@ -166,18 +177,19 @@ function itemMarkup(ctx, product, batches) {
       <strong>${escape(quantityLabel(product, total))}</strong>
     </div>
     ${measure}
-    ${batches.length ? `<p class="muted">${places.length ? places.map(escape).join(' · ') : 'No location recorded'}</p>` : '<p class="muted">Checked and confirmed zero.</p>'}
+    ${places.length ? `<p class="muted">${places.map(escape).join(' · ')}</p>` : ''}
+    ${batches.length ? '' : '<p class="muted">Confirmed none in stock.</p>'}
     <div class="row-actions">
       ${stockActions('add', 'Added', product.id, '', 'secondary')}
       ${total && !isEquipment(product) && usable > 0 ? stockActions('use', 'Used', product.id, '', 'secondary') : ''}
       ${total ? stockActions('move', 'Moved', product.id, '', 'secondary') : ''}
-      ${['manual', 'stove', 'generator', 'petrol'].includes(product.kind) ? '' : stockActions('target', 'Set target', product.id)}
     </div>
-    ${batches.length ? `<details class="stock-batches" data-product-batches="${escape(product.id)}"${ctx.ui.stockOpenProducts?.has(product.id) ? ' open' : ''}>
-      <summary>${batches.length === 1 ? '1 batch' : `${batches.length} batches`}${attention ? ` · ${attention} to review` : ''}</summary>
+    ${batches.length || targetAction ? `<details class="stock-batches" data-product-batches="${escape(product.id)}"${ctx.ui.stockOpenProducts?.has(product.id) ? ' open' : ''}>
+      <summary>${batches.length ? `Details · ${batches.length === 1 ? '1 batch' : `${batches.length} batches`}` : 'Item details'}${attention ? ` · ${attention} to review` : ''}</summary>
       <div class="stack">${batches.map(batch => batchMarkup(ctx, product, batch)).join('')}</div>
+      ${targetAction}
     </details>` : ''}
-    ${equipmentGuidance(ctx, product)}
+    ${advice ? extraStockFields('Equipment guidance', advice) : ''}
   </article>`;
 }
 
@@ -193,6 +205,11 @@ function attentionMarkup(ctx) {
     .sort((a, b) => reviewedPriority.indexOf(a.status.kind) - reviewedPriority.indexOf(b.status.kind)
       || (a.status.deadline || '9999').localeCompare(b.status.deadline || '9999'));
   const review = ctx.state.settings.reviewDate;
+  const kit = `<div class="section-head stock-kit-review">
+      <p class="muted">${review ? `${review <= check ? 'Due ' : ''}${escape(dateText(review))}` : 'Be Ready suggests a review every six months.'}</p>
+      ${stockActions('review-date', review ? 'Change date' : 'Choose a date')}
+    </div>`;
+  if (!entries.length && (!review || review > check)) return extraStockFields('Household kit review', kit);
   return `<section class="card stock-attention" aria-labelledby="stock-attention-heading">
     <div class="section-head"><h2 id="stock-attention-heading">Needs attention</h2>
       ${entries.length ? `<span class="status">${entries.length} ${entries.length === 1 ? 'batch' : 'batches'}</span>` : ''}
@@ -204,12 +221,8 @@ function attentionMarkup(ctx) {
         ${stockActions(status.kind === 'review-quality' ? 'quality' : 'edit', 'Review', product.id, batch.id)}
       </li>`).join('')}</ul>
       ${entries.length > 5 ? stockActions('all-attention', `Show all ${entries.length} batches`) : ''}
-    ` : '<p class="muted">No dated stock needs attention today.</p>'}
-    <div class="section-head stock-kit-review">
-      <div><strong>Household kit review</strong>
-        <p class="muted">${review ? `${review <= check ? 'Due ' : ''}${escape(dateText(review))}` : 'Be Ready suggests a review every six months.'}</p></div>
-      ${stockActions('review-date', review ? 'Change date' : 'Choose a date')}
-    </div>
+    ` : ''}
+    ${extraStockFields('Household kit review', kit, review && review <= check ? 'open' : '')}
   </section>`;
 }
 
@@ -224,13 +237,14 @@ function renderItemList(ctx, products) {
     return parts.every(part => terms.includes(part)) ? [itemMarkup(ctx, product, batches)] : [];
   });
   return matches.length ? matches.join('') : `<div class="card empty"><h2>${products.length ? 'No matching items' : 'Start with what you have'}</h2>
-      <p>${products.length ? 'Try a different item, room or box.' : 'Record a batch and where you keep it so it’s easy to find later.'}</p>
-      ${products.length ? stockActions('clear-filters', 'Clear filters', '', '', 'secondary') : stockActions('add', 'Record your first item', '', '', 'secondary')}
+      ${products.length ? `<p>Try a different item, room or box.</p>${stockActions('clear-filters', 'Clear filters', '', '', 'secondary')}`
+        : `<div class="stock-quick-picks row-actions">${commonPicks(ctx.state.products.filter(item => !ctx.state.settings.hiddenCategories?.includes(item.category)), 'data-stock-shortcut')}</div>`}
     </div>`;
 }
 
 function historyMarkup(ctx) {
   const history = ctx.state.history || [];
+  if (!history.length) return '';
   const labels = { add: 'Added', use: 'Used', move: 'Moved', correct: 'Corrected count', dispose: 'Disposed of', edit: 'Edited details', check: 'Checked', undo: 'Undid change to' };
   return `<details class="card history-list"${ctx.ui.stockHistoryOpen ? ' open' : ''}>
     <summary><strong>Recent activity</strong>${history.length ? ` · ${Math.min(history.length, 10)} changes` : ''}</summary>
@@ -248,16 +262,16 @@ export function renderStock(ctx) {
   const products = knownProducts(ctx);
   return `<div class="stock-screen stack">
     <section class="stock-hero section-head">
-      <div><h1>My stockpile</h1><p class="muted">Find what you have and where you keep it.</p></div>
+      <div><h1>My stockpile</h1>${products.length ? `<p class="muted">${products.length} ${products.length === 1 ? 'item' : 'items'} counted</p>` : ''}</div>
       ${stockActions('add', `${icon('plus')} Add item`, '', '', 'primary')}
     </section>
-    <div class="stock-filters stack">
-      <label for="stock-search">Search your stockpile</label>
-      <input type="search" id="stock-search" autocapitalize="none" value="${escape(ctx.ui.stockSearch || '')}" placeholder="Item, room or box">
+    ${products.length ? `<div class="stock-filters">
+      <label class="sr-only" for="stock-search">Search your stockpile</label>
+      <input type="search" id="stock-search" autocapitalize="none" value="${escape(ctx.ui.stockSearch || '')}" placeholder="Search by item, room or box">
       <div data-stock-categories>${categoryButtons(ctx, products)}</div>
-    </div>
-    ${attentionMarkup(ctx)}
+    </div>` : ''}
     <section class="stack" data-stock-results aria-label="Recorded stock">${renderItemList(ctx, products)}</section>
+    ${attentionMarkup(ctx)}
     ${historyMarkup(ctx)}
   </div>`;
 }
@@ -320,17 +334,32 @@ function customFields() {
   </div>`;
 }
 
+function extraStockFields(title, fields, attributes = '') {
+  return `<details class="stock-extra" ${attributes}>
+    <summary>${escape(title)}</summary><div class="stack">${fields}</div>
+  </details>`;
+}
+
+function locationFields(ctx, value = '', required = false) {
+  const locations = [...new Set([...ctx.state.batches.map(batch => batch.location), 'Kitchen', 'Cupboard', 'Garage'].filter(Boolean))]
+    .slice(0, 5);
+  return `<div class="row-actions stock-quick-picks">
+      ${locations.map(location => `<button type="button" class="button secondary" data-stock-location="${escape(location)}">${escape(location)}</button>`).join('')}
+    </div>
+    <label>${required ? 'New room, shelf or box' : 'Room, shelf or box'}<input name="location" maxlength="120"
+      value="${escape(value)}" placeholder="For example Kitchen · top shelf" ${required ? 'required' : ''}></label>`;
+}
+
 function dateFields(batch) {
   const precision = batch?.date?.length === 7 ? 'month' : 'day';
-  return `<fieldset>
-    <legend>Pack date or reminder</legend>
+  return `
     <label>Date type<select name="dateType">${options([['', 'No date recorded'], ...Object.entries(dateTypes)], batch?.dateType || '')}</select></label>
     <div class="field-grid" data-stock-date-fields${batch?.dateType ? '' : ' hidden'}>
       <label>Precision<select name="datePrecision">${options([['day', 'Day, month and year'], ['month', 'Month and year']], precision)}</select></label>
       <label data-date-day${precision === 'month' ? ' hidden' : ''}>Date<input type="date" name="dateDay" value="${precision === 'day' ? escape(batch?.date || '') : ''}"></label>
       <label data-date-month${precision === 'day' ? ' hidden' : ''}>Month and year<input type="month" name="dateMonth" value="${precision === 'month' ? escape(batch.date) : ''}" placeholder="YYYY-MM" pattern="[0-9]{4}-[0-9]{2}"></label>
     </div>
-  </fieldset>`;
+  `;
 }
 
 function editBatchDialog(ctx, product, batch) {
@@ -340,15 +369,18 @@ function editBatchDialog(ctx, product, batch) {
     (!ctx.state.settings.hiddenCategories?.includes(item.category) || item.id === product?.id || recorded.has(item.id)));
   const choices = [['', 'Choose an item'], ['custom', 'Create a new item'], ...catalogue.map(item => [item.id, item.name])];
   const actionId = addId('stock');
+  const itemSelect = `<label>Browse or create an item<select name="productId" required>${options(choices, '')}</select></label>`;
+  const opened = batch?.packState === 'opened' || batch?.openedOn;
   ctx.showDialog(editing ? `Edit ${product.name} batch` : product ? `Add ${product.name}` : 'Add an item', `
     <form class="stack" data-stock-form>
-      ${editing ? '' : `<label>Item<select name="productId"${product?.id ? '' : ' autofocus'} required>${options(choices, product?.id || '')}</select></label>${customFields()}`}
+      ${editing ? `<p class="stock-quantity-preview"><strong>${escape(quantityLabel(product, batch.quantity))}</strong> in this batch</p>`
+        : product ? '' : `<div class="row-actions stock-quick-picks" data-stock-picks>${commonPicks(catalogue, 'data-stock-pick')}</div>${itemSelect}${customFields()}`}
+      <div class="stack" data-stock-entry>
       <div data-stock-measure class="stack"></div>
-      ${editing ? '' : `<div class="row-actions" data-check-zero hidden><button type="button" class="button quiet">Confirm none in stock</button></div>`}
-      <label>Room, shelf or box<input name="location" maxlength="120" value="${escape(batch?.location || '')}" placeholder="For example Kitchen · top shelf"></label>
-      <fieldset data-stock-pack-state>
-        <legend>Pack state</legend>
-        <label>State<select name="packState">${options([['sealed', 'Sealed'], ['opened', 'Opened']], batch?.packState === 'opened' || batch?.openedOn ? 'opened' : 'sealed')}</select></label>
+      ${extraStockFields(batch?.location ? `Location · ${batch.location}` : 'Add a location', locationFields(ctx, batch?.location || ''))}
+      ${extraStockFields(batch?.date ? `Printed date · ${dateText(batch.date)}` : 'Add a printed date', dateFields(batch), 'data-stock-printed-date')}
+      ${extraStockFields(opened ? 'Opened pack' : 'Pack opening', `
+        <label>Pack state<select name="packState">${options([['sealed', 'Sealed'], ['opened', 'Opened']], opened ? 'opened' : 'sealed')}</select></label>
         <div class="stack" data-stock-open-fields hidden>
           <div class="field-grid">
             <label>Opened on<input type="date" name="openedOn" max="${stockDay(ctx)}" value="${escape(batch?.openedOn || '')}"></label>
@@ -356,25 +388,26 @@ function editBatchDialog(ctx, product, batch) {
           </div>
           <label class="check-row"><input type="checkbox" name="openRefrigeration">The pack says to refrigerate after opening</label>
         </div>
-      </fieldset>
-      ${dateFields(batch)}
-      <div data-stock-equipment class="stack" hidden>
+      `, 'data-stock-pack-state')}
+      ${extraStockFields('Condition and reminders', `
         <label data-stock-condition>Equipment condition<select name="condition">${options(conditions.map(value => [value, value]), batch?.condition || 'Working')}</select></label>
         <label>Equipment review date, optional<input type="date" name="reviewDate" value="${escape(batch?.reviewDate || '')}"></label>
         <label>Link to manual or reference, optional<input type="url" name="manualUrl" maxlength="900" value="${escape(batch?.manualUrl || '')}" placeholder="https://"></label>
-      </div>
+      `, 'data-stock-equipment hidden')}
       <div data-stock-equipment-guidance></div>
-      <label data-stock-parent-kit hidden>First-aid kit this belongs to, optional<input name="parentKit" maxlength="120" value="${escape(batch?.parentKit || '')}" placeholder="For example Hall cupboard kit"></label>
+      ${extraStockFields('Add to a first-aid kit', `<label>First-aid kit<input name="parentKit" maxlength="120" value="${escape(batch?.parentKit || '')}" placeholder="For example Hall cupboard kit"></label>`, 'data-stock-parent-kit hidden')}
       ${errorSlot}
       <div class="row-actions">
         <button type="submit" class="button primary">${editing ? 'Save batch' : 'Add to stockpile'}</button>
         <button type="button" class="button quiet" data-cancel>Cancel</button>
       </div>
+      ${editing ? '' : `<div class="row-actions" data-check-zero hidden><button type="button" class="button quiet">Confirm none in stock</button></div>`}
+      </div>
     </form>
   `, element => {
     const form = element.querySelector('form');
     const currentProduct = () => {
-      if (editing) return product;
+      if (product) return product;
       const id = form.elements.productId.value;
       if (id !== 'custom') return productById(ctx, id);
       const category = form.elements.customCategory.value;
@@ -395,8 +428,19 @@ function editBatchDialog(ctx, product, batch) {
     };
     const updateMeasureMode = () => {
       const byPack = form.elements.entryMode?.value === 'packs';
-      form.querySelector('[data-stock-pack-count]')?.toggleAttribute('hidden', !byPack);
+      const counter = form.querySelector('[data-stock-pack-count]');
+      counter?.toggleAttribute('hidden', !byPack);
+      if (counter) form.elements.packCount.disabled = !byPack;
       form.querySelector('[data-stock-loose]')?.toggleAttribute('hidden', byPack);
+    };
+    const updatePreview = () => {
+      const preview = form.querySelector('[data-stock-preview]');
+      if (!preview) return;
+      const pack = canonicalQuantity(form.elements.packSize.value, form.elements.packSizeUnit.value.toLowerCase())?.quantity;
+      const count = form.elements.packCount.valueAsNumber;
+      const selected = currentProduct();
+      preview.textContent = pack && Number.isSafeInteger(count) && count > 0
+        ? `${count} × ${quantityLabel(selected, pack)} = ${quantityLabel(selected, count * pack)}` : '';
     };
     const updateProductFields = () => {
       const selected = currentProduct();
@@ -406,30 +450,40 @@ function editBatchDialog(ctx, product, batch) {
       form.querySelector('[data-custom-basis]')?.toggleAttribute('hidden', selected?.unit !== 'g');
       form.querySelector('[data-stock-equipment]').hidden = !equipment;
       form.querySelector('[data-stock-condition]').hidden = selected?.kind === 'petrol';
-      form.querySelector('[data-stock-equipment-guidance]').innerHTML = selected ? equipmentGuidance(ctx, selected) : '';
+      const advice = selected ? equipmentGuidance(ctx, selected) : '';
+      form.querySelector('[data-stock-equipment-guidance]').innerHTML = advice ? extraStockFields('Equipment guidance', advice) : '';
       form.querySelector('[data-stock-pack-state]').hidden = !selected || equipment;
       form.querySelector('[data-stock-parent-kit]').hidden = selected?.category !== 'first-aid';
       form.querySelector('[data-check-zero]')?.toggleAttribute('hidden', !selected?.id || itemBatches(ctx, selected.id).length > 0);
       form.elements.openRefrigeration.checked = batch?.openRefrigeration ?? Boolean(selected?.openRefrigeration);
       const measure = form.querySelector('[data-stock-measure]');
+      form.querySelector('[data-stock-entry]').hidden = !selected;
+      form.querySelector('[data-stock-picks]')?.toggleAttribute('hidden', Boolean(selected));
       if (!selected) {
         measure.replaceChildren();
         return;
       }
-      if (equipment) {
-        measure.innerHTML = editing ? '' : amountInputs(selected.unit, 'looseQuantity', 'Number recorded', 1);
+      if (equipment && selected.unit === 'count') {
+        measure.innerHTML = editing ? '' : `${quantityStepper({ name: 'looseQuantity', label: 'Number of items' })}<input type="hidden" name="looseQuantityUnit" value="count">`;
         return;
       }
       const packLabel = selected.unit === 'g' && selected.basis === 'drained' ? 'Drained weight per pack' : 'Quantity per pack';
-      const defaultSize = editing ? batch.packSize : selected.packSize;
-      const startLoose = selected.unit === 'count' && (equipment || (selected.packSize || 1) === 1);
+      const defaultSize = editing ? batch.packSize : itemBatches(ctx, selected.id).findLast(entry => entry.packSize)?.packSize ?? selected.packSize;
+      if (!editing && selected.unit === 'count' && defaultSize === 1) {
+        measure.innerHTML = `${quantityStepper({ name: 'looseQuantity', label: 'Number of items' })}<input type="hidden" name="looseQuantityUnit" value="count">`;
+        return;
+      }
+      const waterPacks = selected.id === 'water' ? `<div class="row-actions stock-quick-picks">
+        ${[500, 1000, 1500, 2000, 5000].map(size => `<button class="button secondary" type="button" data-stock-pack-size="${size}">${quantityLabel(selected, size)}</button>`).join('')}</div>` : '';
+      const sizes = `${waterPacks}${amountInputs(selected.unit, 'packSize', packLabel, defaultSize)}`;
       measure.innerHTML = editing
-        ? amountInputs(selected.unit, 'packSize', packLabel, defaultSize)
-        : `<label>Record as<select name="entryMode">${options([['packs', 'Whole packs'], ['loose', 'Amount remaining']], startLoose ? 'loose' : 'packs')}</select></label>
-          <label data-stock-pack-count>Number of packs<input name="packCount" type="number" min="1" step="1" value="1"></label>
+        ? extraStockFields('Pack size', sizes)
+        : `<div class="stack" data-stock-pack-count>${quantityStepper({ name: 'packCount', label: selected.id === 'water' ? 'Number of bottles' : 'Number of packs' })}
+          <output class="stock-quantity-preview" aria-live="polite" data-stock-preview></output></div>
           <div data-stock-loose>${amountInputs(selected.unit, 'looseQuantity', 'Amount remaining', selected.unit === 'count' ? 1 : undefined)}</div>
-          ${amountInputs(selected.unit, 'packSize', packLabel, defaultSize)}`;
+          ${extraStockFields('Different pack size or amount left', `<label>Record as<select name="entryMode">${options([['packs', 'Whole packs'], ['loose', 'Amount remaining']], defaultSize ? 'packs' : 'loose')}</select></label>${sizes}`, defaultSize ? '' : 'open')}`;
       updateMeasureMode();
+      updatePreview();
     };
     form.addEventListener('change', event => {
       const name = event.target.name;
@@ -438,7 +492,26 @@ function editBatchDialog(ctx, product, batch) {
       if (name === 'packState') updateOpeningFields();
       if (name === 'dateType' || name === 'datePrecision') updateDateFields();
     });
+    form.addEventListener('input', event => {
+      if (['packCount', 'packSize', 'packSizeUnit'].includes(event.target.name)) updatePreview();
+    });
     form.addEventListener('click', event => {
+      const pick = event.target.closest('[data-stock-pick]');
+      if (pick) {
+        form.elements.productId.value = pick.dataset.stockPick;
+        updateProductFields();
+        form.querySelector('[data-stepper]')?.focus();
+        return;
+      }
+      const place = event.target.closest('[data-stock-location]');
+      if (place) form.elements.location.value = place.dataset.stockLocation;
+      const size = event.target.closest('[data-stock-pack-size]');
+      if (size) {
+        const [amount, unit] = displayedMeasure('ml', Number(size.dataset.stockPackSize));
+        form.elements.packSize.value = amount;
+        form.elements.packSizeUnit.value = unit;
+        updatePreview();
+      }
       const link = event.target.closest('[data-stock-link]');
       if (!link || !ctx.openLink) return;
       event.preventDefault();
@@ -466,7 +539,8 @@ function editBatchDialog(ctx, product, batch) {
         const isNew = !selected.id;
         const data = new FormData(form);
         const mode = data.get('entryMode');
-        const packSize = data.get('packSize') ? canonical(data.get('packSize'), data.get('packSizeUnit')) : undefined;
+        const packSize = data.get('packSize') ? canonical(data.get('packSize'), data.get('packSizeUnit'))
+          : data.has('packSize') ? undefined : batch?.packSize ?? selected.packSize;
         if (packSize === 0 || (mode === 'packs' && !packSize)) throw new Error('Enter the quantity in one pack.');
         const quantity = editing ? batch.quantity : mode === 'packs'
           ? Number(data.get('packCount')) * packSize
@@ -518,17 +592,41 @@ function stockActionDialog(ctx, action, product, batch) {
   const batchOptions = candidates.map(entry => [entry.id,
     `${entry.location || 'No location'} · ${quantityLabel(product, entry.quantity)} · ${dateText(entry.date)}`]);
   if (action === 'use') batchOptions.unshift(['', 'Use the earliest usable stock first']);
-  const initialQuantity = action === 'use'
-    ? Math.min(defaultBatch?.quantity || totalQuantity(candidates), product.packSize || 1)
-    : defaultBatch.quantity;
   const amountLabel = action === 'correct' ? 'New amount in this batch'
     : action === 'use' ? 'Amount used' : action === 'move' ? 'Amount moved' : 'Amount disposed of';
+  const packFactor = selected => {
+    if (product.unit === 'count') return 1;
+    const current = selected ? [selected] : candidates;
+    const size = current[0].packSize || product.packSize;
+    if (size > 0 && current.every(entry => (!entry.packSize || entry.packSize === size) && entry.quantity % size === 0)) return size;
+    return 0;
+  };
+  const amountFields = selected => {
+    const total = selected?.quantity ?? totalQuantity(candidates);
+    const factor = packFactor(selected);
+    const amount = action === 'use' ? Math.min(total, factor || product.packSize || total) : total;
+    const exact = amountInputs(product.unit, 'quantity', amountLabel, amount);
+    if (!factor) return exact;
+    const min = action === 'correct' ? 0 : 1;
+    const count = amount / factor;
+    const max = action === 'correct' ? Math.max(999, total / factor) : total / factor;
+    const label = product.unit === 'count' ? 'Number of items' : product.id === 'water' ? 'Number of bottles' : 'Number of packs';
+    const display = `${count} · ${quantityLabel(product, amount)}`;
+    const quick = max >= 4 && max <= 30
+      ? rangeField({ name: 'quickQuantity', label, min, max, value: count, display })
+      : quantityStepper({ name: 'quickQuantity', label, min, max, value: count });
+    return `<div data-stock-quick-amount class="stack">${quick}
+        ${max >= 4 && max <= 30 ? '' : `<output class="stock-quantity-preview" aria-live="polite" data-stock-action-preview>${escape(display)}</output>`}
+      </div>
+      ${extraStockFields('Enter an exact amount', `<label class="check-row"><input type="checkbox" name="exactAmount">Use the exact amount below</label>${exact}`)}`;
+  };
+  const chooseBatch = `<label>Batch<select name="batchId">${options(batchOptions, defaultBatch?.id || '')}</select></label>`;
   ctx.showDialog(`${labels[action]} · ${product.name}`, `
     <form class="stack" data-stock-form>
       ${batch ? `<p class="muted">${escape(batch.location || 'No location recorded')} · ${escape(quantityLabel(product, batch.quantity))} in this batch</p>`
-        : `<label>Batch<select name="batchId">${options(batchOptions, defaultBatch?.id || '')}</select></label>`}
-      <div data-stock-action-amount>${amountInputs(product.unit, 'quantity', amountLabel, initialQuantity)}</div>
-      ${action === 'move' ? '<label>New room, shelf or box<input name="location" required maxlength="120"></label>' : ''}
+        : action === 'use' ? extraStockFields('Choose a different batch', chooseBatch) : chooseBatch}
+      <div class="stack" data-stock-action-amount>${amountFields(defaultBatch)}</div>
+      ${action === 'move' ? locationFields(ctx, '', true) : ''}
       ${action === 'correct' ? '<p class="muted">A count of zero removes this batch and records that it was checked.</p>' : ''}
       ${errorSlot}
       <div class="row-actions">
@@ -538,19 +636,35 @@ function stockActionDialog(ctx, action, product, batch) {
     </form>
   `, element => {
     const form = element.querySelector('form');
+    const selectedBatch = () => batch || candidates.find(entry => entry.id === form.elements.batchId?.value);
     if (form.elements.batchId) form.elements.batchId.onchange = () => {
-      const selected = candidates.find(entry => entry.id === form.elements.batchId.value);
-      const quantity = action === 'use'
-        ? Math.min(selected?.quantity || totalQuantity(candidates), product.packSize || 1)
-        : selected?.quantity;
-      form.querySelector('[data-stock-action-amount]').innerHTML = amountInputs(product.unit, 'quantity', amountLabel, quantity);
+      form.querySelector('[data-stock-action-amount]').innerHTML = amountFields(selectedBatch());
     };
+    form.addEventListener('input', event => {
+      const input = event.target;
+      if (input.name !== 'quickQuantity') return;
+      const count = input.valueAsNumber;
+      const display = Number.isFinite(count) ? `${count} · ${quantityLabel(product, count * packFactor(selectedBatch()))}` : '';
+      if (input.type === 'range') showRangeValue(input, display);
+      else form.querySelector('[data-stock-action-preview]').textContent = display;
+    });
+    form.addEventListener('click', event => {
+      const place = event.target.closest('[data-stock-location]');
+      if (place) form.elements.location.value = place.dataset.stockLocation;
+    });
+    form.addEventListener('change', event => {
+      if (event.target.name !== 'exactAmount') return;
+      form.elements.quickQuantity.disabled = event.target.checked;
+      form.querySelector('[data-stock-quick-amount]').hidden = event.target.checked;
+    });
     form.querySelector('[data-cancel]').onclick = ctx.closeDialog;
     form.onsubmit = event => {
       event.preventDefault();
       try {
         const data = new FormData(form);
-        const quantity = canonical(data.get('quantity'), data.get('quantityUnit'));
+        const quantity = data.has('quickQuantity')
+          ? Number(data.get('quickQuantity')) * packFactor(selectedBatch())
+          : canonical(data.get('quantity'), data.get('quantityUnit'));
         if (quantity <= 0 && action !== 'correct') throw new Error('Enter a quantity greater than zero.');
         const next = applyStockChange(ctx.state, {
           type: action, productId: product.id,
@@ -689,10 +803,10 @@ export function bindStock(ctx) {
   const filterContainer = screen.querySelector('[data-stock-categories]');
   const filterResults = () => {
     const products = knownProducts(ctx);
-    filterContainer.innerHTML = categoryButtons(ctx, products);
+    if (filterContainer) filterContainer.innerHTML = categoryButtons(ctx, products);
     results.innerHTML = renderItemList(ctx, products);
   };
-  search.oninput = () => {
+  if (search) search.oninput = () => {
     ctx.ui.stockSearch = search.value;
     filterResults();
   };
@@ -708,6 +822,11 @@ export function bindStock(ctx) {
     else open.delete(id);
   }, true);
   screen.onclick = event => {
+    const shortcut = event.target.closest('[data-stock-shortcut]');
+    if (shortcut) {
+      editBatchDialog(ctx, productById(ctx, shortcut.dataset.stockShortcut));
+      return;
+    }
     const link = event.target.closest('[data-stock-link]');
     if (link && ctx.openLink) {
       event.preventDefault();

@@ -364,3 +364,54 @@ test('remaining water reflects full days and date-aware shortages reflect future
   assert.equal(dated.water.remaining, 0);
   assert.equal(dated.water.drinkingGap, 12000);
 });
+
+test('live shopping previews use proposed days and budget without changing the saved plan', () => {
+  const saved = state({
+    settings: { ...defaults, budgetPence: 300 },
+    offers: [{ id: 'water-six', productId: 'water', packSize: 6000, pricePence: 240, source: 'household', priceDate: today }],
+  });
+  const snapshot = structuredClone(saved);
+  const proposed = { ...saved, settings: { ...saved.settings, goalDays: 4, budgetPence: 240 } };
+  const preview = shopping(proposed, { ...options, includeEffects: false });
+  const detailed = shopping(proposed, options);
+  assert.deepEqual(saved, snapshot);
+  assert.equal(preview.forecast.goalDays, 4);
+  assert.equal(preview.forecast.water.gap, 12000);
+  assert.equal(preview.budgetPence, 240);
+  assert.equal(preview.pricedSubtotal, 480);
+  assert.equal(preview.recommendation.costPence, 240);
+  assert.equal(detailed.recommendation.effect.waterDays, 3);
+  detailed.recommendation.effect = null;
+  for (const row of detailed.rows) {
+    row.effect = null;
+    for (const choice of row.choices) choice.effect = null;
+  }
+  assert.deepEqual(preview, detailed);
+  assert.equal(forecast(saved, options).water.gap, 6000);
+  assert.equal(shopping(proposed, { ...options, budgetPence: 0, includeEffects: false }).recommendation, null);
+});
+
+test('the known-price subtotal excludes unchecked amounts and counts free saved prices', () => {
+  const planned = state({
+    settings: { ...defaults, goalDays: 1 },
+    stockKnown: ['water', 'beans', 'dressing'],
+    batches: [],
+    meals: [meal('breakfast'), meal('lunch', 'crackers'), meal('dinner')],
+    offers: [
+      { id: 'water-six', productId: 'water', packSize: 6000, pricePence: 240, source: 'household' },
+      { id: 'free-dressing', productId: 'dressing', packSize: 1, pricePence: 0, source: 'household' },
+      { id: 'unchecked-crackers', productId: 'crackers', packSize: 100, pricePence: 90, source: 'household' },
+    ],
+  });
+  const estimate = shopping({
+    ...planned, shoppingPackChoices: { water: 6000, crackers: 100 },
+  }, { ...options, includeEffects: false, budgetPence: 300 });
+  assert.equal(estimate.pricedSubtotal, 240);
+  assert.equal(estimate.pricedCount, 2);
+  assert.equal(estimate.unknownCount, 1);
+  assert.equal(estimate.uncheckedCount, 1);
+  assert.equal(estimate.rows.find((row) => row.productId === 'crackers').unchecked, true);
+  assert.equal(estimate.rows.find((row) => row.productId === 'crackers').costPence, 90);
+  assert.equal(estimate.rows.find((row) => row.productId === 'dressing').costPence, 0);
+  assert.equal(estimate.recommendation.purchases.some((purchase) => purchase.productId === 'crackers'), false);
+});
