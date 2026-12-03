@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Spare Tin</string>
+    <string name="webview_error">Couldn’t open Spare Tin</string>
+    <string name="try_again">Try again</string>
     <color name="paper">#F8F6EF</color>
     <color name="icon_background">#234D38</color>
     <style name="Theme.SpareTin" parent="android:style/Theme.Material.Light.NoActionBar">

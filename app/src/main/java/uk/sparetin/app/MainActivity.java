@@ -13,17 +13,22 @@ import android.os.Bundle;
 import android.os.PersistableBundle;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import org.json.JSONObject;
 
@@ -64,19 +69,20 @@ public final class MainActivity extends Activity {
     }
 
     private final ExecutorService fileWorker = Executors.newSingleThreadExecutor();
+    private FrameLayout root;
     private WebView webView;
     private boolean ready;
+    private boolean rendererRetried;
     private int pendingDocument;
     private byte[] pendingBackup;
     private String queuedRestore;
     private String queuedStatus;
 
-    @SuppressLint("SetJavaScriptEnabled") // Scripts come only from this app's packaged assets.
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackgroundColor(getColor(R.color.paper));
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -96,7 +102,15 @@ public final class MainActivity extends Activity {
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                     | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
+        setContentView(root);
+        openLocalContent();
+    }
 
+    @SuppressLint("SetJavaScriptEnabled") // Scripts come only from this app's packaged assets.
+    private void openLocalContent() {
+        if (isDestroyed() || isFinishing()) return;
+
+        root.removeAllViews();
         webView = new WebView(this);
         webView.setBackgroundColor(getColor(R.color.paper));
         webView.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -117,8 +131,41 @@ public final class MainActivity extends Activity {
         webView.setWebViewClient(new LocalContentClient());
         root.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        setContentView(root);
         webView.loadUrl(START_URL);
+    }
+
+    private void closeWebView() {
+        ready = false;
+        if (webView == null) return;
+
+        webView.removeJavascriptInterface("SpareTinAndroid");
+        root.removeView(webView);
+        webView.destroy();
+        webView = null;
+    }
+
+    private void showRendererError() {
+        LinearLayout message = new LinearLayout(this);
+        message.setOrientation(LinearLayout.VERTICAL);
+        message.setGravity(Gravity.CENTER);
+        int padding = Math.round(24 * getResources().getDisplayMetrics().density);
+        message.setPadding(padding, padding, padding, padding);
+
+        TextView title = new TextView(this);
+        title.setText(R.string.webview_error);
+        title.setTextSize(20);
+        title.setGravity(Gravity.CENTER);
+        message.addView(title);
+
+        Button retry = new Button(this);
+        retry.setText(R.string.try_again);
+        retry.setOnClickListener(view -> {
+            rendererRetried = false;
+            openLocalContent();
+        });
+        message.addView(retry);
+        root.addView(message, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
     private final class LocalContentClient extends WebViewClient {
@@ -169,7 +216,7 @@ public final class MainActivity extends Activity {
 
         @Override
         public void onPageFinished(WebView view, String url) {
-            if (!isLocal(Uri.parse(url))) {
+            if (view != webView || !isLocal(Uri.parse(url))) {
                 return;
             }
             ready = true;
@@ -181,6 +228,22 @@ public final class MainActivity extends Activity {
                 status(queuedStatus);
                 queuedStatus = null;
             }
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            if (view != webView) return true;
+
+            closeWebView();
+            if (isFinishing() || isDestroyed()) return true;
+
+            if (rendererRetried) {
+                showRendererError();
+            } else {
+                rendererRetried = true;
+                root.post(MainActivity.this::openLocalContent);
+            }
+            return true;
         }
     }
 
@@ -214,7 +277,7 @@ public final class MainActivity extends Activity {
         public void printPlan() {
             runOnUiThread(() -> {
                 PrintManager printer = getSystemService(PrintManager.class);
-                if (printer == null) {
+                if (printer == null || webView == null) {
                     status("Printing is unavailable on this device.");
                     return;
                 }
@@ -399,13 +462,9 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        ready = false;
         pendingBackup = null;
         fileWorker.shutdown();
-        webView.removeJavascriptInterface("SpareTinAndroid");
-        ((FrameLayout) webView.getParent()).removeView(webView);
-        webView.destroy();
-        webView = null;
+        closeWebView();
         super.onDestroy();
     }
 }
