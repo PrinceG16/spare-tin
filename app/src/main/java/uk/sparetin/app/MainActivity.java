@@ -80,11 +80,13 @@ public final class MainActivity extends Activity {
         root.setBackgroundColor(getColor(R.color.paper));
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController bars = getWindow().getInsetsController();
-            int darkIcons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            if (bars != null) bars.setSystemBarsAppearance(darkIcons, darkIcons);
             root.setOnApplyWindowInsetsListener((view, insets) -> {
+                WindowInsetsController bars = view.getWindowInsetsController();
+                if (bars != null) {
+                    int darkIcons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    bars.setSystemBarsAppearance(darkIcons, darkIcons);
+                }
                 var safeArea = insets.getInsets(WindowInsets.Type.systemBars()
                         | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom);
