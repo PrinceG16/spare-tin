@@ -2,13 +2,13 @@
 
 Spare Tin is an offline-first Android stockpile planner for households in England, Scotland, Wales and Northern Ireland. Set a household goal, record what's in the cupboard and see what to buy on the next shop. It works in guest mode and keeps the plan on the device.
 
-[Download the Android APK](https://github.com/PrinceG16/spare-tin/releases/download/v1.2.0/Spare-Tin-1.2.0-android.apk) · [GitHub release and checksum](https://github.com/PrinceG16/spare-tin/releases/tag/v1.2.0)
+[Download the Android APK](https://github.com/PrinceG16/spare-tin/releases/download/v1.3.0/Spare-Tin-1.3.0-android.apk) · [GitHub release and checksum](https://github.com/PrinceG16/spare-tin/releases/tag/v1.3.0)
 
 Open the APK on a device running Android 8.0 or later with Android System WebView up to date. The GitHub download is a sideload preview signed with the project's development key.
 
-- **Plan** shows how much water you need, what you have and what to buy. Get a simple food idea, adjust the days with one slider and see the estimated cost and complete days your budget can cover.
+- **Checklist** opens straight to what to count, starting with water. The default is one person for three days. Change it for your household when you need to.
 - **Cupboard** has quick picks and tap counters for water, tins and other supplies. Open the details to manage dates and locations.
-- **Shopping** puts confirmed shortages first in bottles, tins or packs and separates supplies you still need to check at home.
+- **Shopping** shows how many bottles, tins or packs to buy. Tap **Bought** to add the suggested amount or choose **Different amount**. Use **Undo** if you tap by mistake.
 
 ## Build and test
 
@@ -37,4 +37,4 @@ python3 -m http.server 3000 --directory web
 
 Spare Tin bundles its interface, recipes and guidance with the APK. Android opens retailer and guidance links in a separate browser. The app requests zero Android permissions and has no account, analytics or network feed. You can save, preview and restore a JSON backup or erase the plan under **Device settings**. A backup contains household details and cupboard locations.
 
-[Release notes and verified journey](docs/release.md) · [Catalogue, source checks and maintenance](docs/sources.md)
+[Release notes and verified journey](docs/release.md) · [Usability research](docs/usability.md) · [Catalogue and source checks](docs/sources.md)

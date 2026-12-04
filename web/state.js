@@ -10,10 +10,11 @@ export const maxGoalDays = 366;
 export function freshState() {
   return {
     settings: {
-      path: null, people: 0, goalDays: 3, waterPerPerson: 3000, otherWaterPerDay: 0,
+      path: 'build', people: 1, goalDays: 3, waterPerPerson: 3000, otherWaterPerDay: 0,
       sharedWater: true, preparationWater: 0, cycleDays: 1, nation: '', budgetPence: null,
       appliances: {}, restrictions: {}, hiddenCategories: [], manualNeeds: {}, diners: [],
       diet: 'unrestricted', avoided: [], allergies: [], cuisines: [], reviewDate: '',
+      starterFood: true, starterKit: false,
     },
     products: structuredClone(products),
     batches: [],
@@ -54,6 +55,7 @@ const integer = (value, min = 0, max = 1_000_000_000) =>
   Number.isSafeInteger(value) && value >= min && value <= max;
 const oneOf = (value, options) => options.includes(value);
 const optional = (value, validator) => value == null || validator(value);
+const boolean = value => typeof value === 'boolean';
 const date = value => value === '' || Boolean(dateEnd(value));
 const textArray = values => Array.isArray(values) && values.every(value => text(value));
 
@@ -96,6 +98,7 @@ function validSettings(settings) {
     typeof settings.sharedWater === 'boolean' &&
     oneOf(settings.nation, ['', 'england', 'scotland', 'wales', 'northern-ireland']) &&
     optional(settings.budgetPence, integer) && optional(settings.reviewDate, date) &&
+    optional(settings.starterFood, boolean) && optional(settings.starterKit, boolean) &&
     booleanMap(settings.appliances) && booleanMap(settings.restrictions) &&
     ['hiddenCategories', 'avoided', 'allergies', 'cuisines'].every(key => optional(settings[key], textArray)) &&
     optional(settings.diners, entries => uniqueRecords(entries, diner =>
@@ -159,5 +162,13 @@ export function readBackup(raw) {
     !validPlan(data.plan)) {
     throw new Error('The backup contains an invalid plan. Your device copy is still available.');
   }
-  return { savedAt: data.savedAt, plan: { ...freshState(), ...data.plan } };
+  const defaults = freshState();
+  const saved = data.plan.settings;
+  const settings = {
+    ...defaults.settings,
+    ...saved,
+    people: saved.people || defaults.settings.people,
+    path: saved.path || defaults.settings.path,
+  };
+  return { savedAt: data.savedAt, plan: { ...defaults, ...data.plan, settings } };
 }

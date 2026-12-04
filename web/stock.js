@@ -1,4 +1,4 @@
-import { categories, guidance } from './catalogue.js';
+import { categories, guidance, products as catalogueProducts, starterFoods } from './catalogue.js';
 import { applyStockChange, batchStatus, canonicalQuantity, dateEnd, undoStockChange } from './engine.js';
 import { escape, formatQuantity, formatDate, icon, quantityStepper, rangeField, showRangeValue } from './ui.js';
 
@@ -361,6 +361,89 @@ function commitStock(ctx, next, message) {
   ctx.toast(message);
 }
 
+export function openQuickCheck(ctx, productId) {
+  const product = productById(ctx, productId);
+  if (!product || !canRecord(product)) return;
+  const batches = itemBatches(ctx, productId);
+  if (batches.length) {
+    ctx.showDialog(product.name, `<div class="stack">
+      <p><strong>${escape(cupboardQuantity(product, batches))}</strong> already counted.</p>
+      <div class="row-actions">
+        <button class="button primary" type="button" data-quick-add>Add more</button>
+        <button class="button secondary" type="button" data-quick-view>View in Cupboard</button>
+      </div>
+    </div>`, element => {
+      element.querySelector('[data-quick-add]').onclick = () => editBatchDialog(ctx, product);
+      element.querySelector('[data-quick-view]').onclick = () => {
+        ctx.ui.stockCategory = '';
+        ctx.ui.stockSearch = product.name;
+        ctx.go('stock');
+      };
+    });
+    return;
+  }
+
+  const individual = product.unit === 'count';
+  const packSize = individual ? 1 : product.packSize;
+  if (!Number.isSafeInteger(packSize) || packSize < 1 || packSize > 1_000_000_000) {
+    editBatchDialog(ctx, product);
+    return;
+  }
+  const starter = starterFoods.find(food => food.productId === productId);
+  const standardSize = catalogueProducts.find(item => item.id === productId)?.packSize;
+  const noun = individual ? 'item' : starter?.packUnit || packName(product);
+  const plural = individual ? 'items' : starter?.packUnitPlural ?? `${noun}s`;
+  const sizeLabel = starter?.packLabel && standardSize === packSize ? starter.packLabel : quantityLabel(product, packSize);
+  const hint = individual ? 'Count the items you already have.'
+    : product.id === 'water' ? `Count your unopened ${sizeLabel.replace(/ litres?$/, '-litre')} bottles.`
+      : `Count unopened ${plural}. Each ${noun} holds ${sizeLabel}.`;
+  const label = `Number of ${plural}`;
+  const operationId = addId('stock');
+  const batchId = addId('batch');
+  const max = Math.min(999, Math.floor(1_000_000_000 / packSize));
+  ctx.showDialog(`Check ${product.name.toLocaleLowerCase('en-GB')}`, `<form class="stack" data-quick-check>
+    <p>${escape(hint)}</p>
+    ${quantityStepper({ name: 'packCount', label, min: 0, value: 0, max })}
+    ${product.id === 'water' ? '<output class="stock-quantity-preview" aria-live="polite" data-quick-total>0 litres total</output>' : ''}
+    ${errorSlot}
+    <div class="row-actions">
+      <button class="button primary" type="submit">Save count</button>
+      <button class="button quiet" type="button" data-quick-details>${individual ? 'Add dates or location' : 'Other sizes or dates'}</button>
+    </div>
+  </form>`, element => {
+    const form = element.querySelector('form');
+    const input = form.elements.packCount;
+    const total = form.querySelector('[data-quick-total]');
+    form.addEventListener('input', () => {
+      if (!total) return;
+      const count = input.valueAsNumber;
+      total.textContent = Number.isSafeInteger(count) && count >= 0 && count <= max
+        ? `${quantityLabel(product, count * packSize)} total` : '';
+    });
+    form.querySelector('[data-quick-details]').onclick = () => editBatchDialog(ctx, product, undefined, {
+      initialCount: input.validity.valid && input.valueAsNumber > 0 ? input.valueAsNumber : 1,
+      countIndividuals: individual,
+    });
+    form.onsubmit = event => {
+      event.preventDefault();
+      const count = input.valueAsNumber;
+      if (!Number.isSafeInteger(count) || count < 0 || count > max) {
+        showError(form, new Error('Choose a whole number, including zero if you have none.'));
+        return;
+      }
+      const batch = { id: batchId, productId, quantity: count * packSize, location: '' };
+      if (!individual) Object.assign(batch, { packSize, packCount: count, packState: 'sealed' });
+      const action = count ? { type: 'add', batch } : { type: 'check', productId, quantity: 0 };
+      commitStock(ctx, state => {
+        if (!state.appliedOperations?.includes(operationId) && state.batches.some(entry => entry.productId === productId && entry.quantity > 0)) {
+          throw new Error('This item already has a saved count. View it in the cupboard to make changes.');
+        }
+        return applyStockChange(state, { ...action, operationId, date: stockDay(ctx) });
+      }, count ? 'Count saved.' : 'Checked and saved as none.');
+    };
+  });
+}
+
 function customFields() {
   return `<div data-custom-product hidden class="stack">
     <label>Item name<input name="customName" maxlength="80"></label>
@@ -400,7 +483,7 @@ function dateFields(batch) {
   `;
 }
 
-function editBatchDialog(ctx, product, batch) {
+function editBatchDialog(ctx, product, batch, { initialCount = 1, countIndividuals = false } = {}) {
   const editing = Boolean(batch);
   const recorded = new Set(knownProducts(ctx).map(item => item.id));
   const catalogue = ctx.state.products.filter(item => canRecord(item) &&
@@ -503,25 +586,26 @@ function editBatchDialog(ctx, product, batch) {
         return;
       }
       if (equipment && selected.unit === 'count') {
-        measure.innerHTML = editing ? '' : `${quantityStepper({ name: 'looseQuantity', label: 'Number of items' })}<input type="hidden" name="looseQuantityUnit" value="count">`;
+        measure.innerHTML = editing ? '' : `${quantityStepper({ name: 'looseQuantity', label: 'Number of items', value: initialCount })}<input type="hidden" name="looseQuantityUnit" value="count">`;
         return;
       }
       const noun = packName(selected);
       const packLabel = selected.unit === 'g' && selected.basis === 'drained' ? `Drained weight per ${noun}` : `Amount per ${noun}`;
       const defaultSize = editing ? batch.packSize : itemBatches(ctx, selected.id).findLast(entry => entry.packSize)?.packSize ?? selected.packSize;
       if (!editing && selected.unit === 'count' && defaultSize === 1) {
-        measure.innerHTML = `${quantityStepper({ name: 'looseQuantity', label: 'Number of items' })}<input type="hidden" name="looseQuantityUnit" value="count">`;
+        measure.innerHTML = `${quantityStepper({ name: 'looseQuantity', label: 'Number of items', value: initialCount })}<input type="hidden" name="looseQuantityUnit" value="count">`;
         return;
       }
       const waterPacks = selected.id === 'water' ? `<div class="row-actions stock-quick-picks">
         ${[500, 1000, 1500, 2000, 5000].map(size => `<button class="button secondary" type="button" data-stock-pack-size="${size}">${quantityLabel(selected, size)}</button>`).join('')}</div>` : '';
       const sizes = `${waterPacks}${amountInputs(selected.unit, 'packSize', packLabel, defaultSize)}`;
+      const startWithPacks = defaultSize && !countIndividuals;
       measure.innerHTML = editing
         ? extraStockFields(`${noun[0].toUpperCase()}${noun.slice(1)} size`, sizes)
-        : `<div class="stack" data-stock-pack-count>${quantityStepper({ name: 'packCount', label: `Number of ${noun}s` })}
+        : `<div class="stack" data-stock-pack-count>${quantityStepper({ name: 'packCount', label: `Number of ${noun}s`, value: initialCount })}
           <output class="stock-quantity-preview" aria-live="polite" data-stock-preview></output></div>
-          <div data-stock-loose>${amountInputs(selected.unit, 'looseQuantity', 'Amount remaining', selected.unit === 'count' ? 1 : undefined)}</div>
-          ${extraStockFields(`Different ${noun} size or amount left`, `<label>Record as<select name="entryMode">${options([['packs', `Whole ${noun}s`], ['loose', 'Amount remaining']], defaultSize ? 'packs' : 'loose')}</select></label>${sizes}`, defaultSize ? '' : 'open')}`;
+          <div data-stock-loose>${amountInputs(selected.unit, 'looseQuantity', 'Amount remaining', selected.unit === 'count' ? initialCount : undefined)}</div>
+          ${extraStockFields(`Different ${noun} size or amount left`, `<label>Record as<select name="entryMode">${options([['packs', `Whole ${noun}s`], ['loose', 'Amount remaining']], startWithPacks ? 'packs' : 'loose')}</select></label>${sizes}`, defaultSize ? '' : 'open')}`;
       updateMeasureMode();
       updatePreview();
     };

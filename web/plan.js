@@ -1,8 +1,9 @@
 import { categories as catalogueCategories, cuisines, guidance, mealTemplates } from './catalogue.js';
-import { applyStockChange, budgetCoverage, forecast, methodIssue, shopping } from './engine.js';
+import { budgetCoverage, forecast, methodIssue, shopping } from './engine.js';
 import { renderFoodGuide } from './food-guide.js';
 import { maxGoalDays } from './state.js';
-import { escape as e, formatDate, formatMoney, formatQuantity as amount, icon, rangeField, showRangeValue } from './ui.js';
+import { openQuickCheck } from './stock.js';
+import { escape as e, formatDate, formatMoney, formatQuantity as amount, icon, quantityStepper, rangeField, showRangeValue } from './ui.js';
 
 const slots = ['breakfast', 'lunch', 'dinner'];
 const appliances = {
@@ -72,40 +73,39 @@ function coverageHeadline(subject, days, known) {
   return `${subject} ${subject === 'Meals' ? 'cover' : 'covers'} ${dayCount(days)}`;
 }
 
-function renderOverview(ctx) {
-  const { settings } = ctx.state;
-  if (!settings.people) {
-    return `<section class="card plan-hero plan-welcome" aria-labelledby="plan-coverage">
-      <h1 class="coverage-figure" id="plan-coverage">Build a household stockpile</h1>
-      <p>See what you have, what to buy and which foods are good to keep in the cupboard.</p>
-    </section>`;
-  }
+function renderChecklistHeader(ctx) {
+  const { people, goalDays } = ctx.state.settings;
+  return `<header class="card plan-hero checklist-intro">
+    <h1>Your stockpile checklist</h1>
+    <p>Check what’s at home. Buy what’s missing on your next shop.</p>
+    ${button('change-goal', `${peopleCount(people)} · ${dayCount(goalDays)} · Change`, 'secondary',
+      `id="checklist-goal" aria-label="Change household goal, ${peopleCount(people)} for ${dayCount(goalDays)}"`)}
+  </header>`;
+}
 
+function renderWaterCheck(ctx) {
   const { water, joint, horizon } = ctx.projection;
   const known = water.known;
-  const waterGap = water.drinkingGap ?? 0;
-  return `<section class="card plan-hero" aria-labelledby="plan-coverage">
-    <div class="plan-hero-heading">
-      <h1 class="coverage-figure" id="plan-coverage">Your ${settings.goalDays}-day stockpile</h1>
-      <p>For ${e(peopleCount(settings.people))}</p>
+  const need = water.drinkingGap ?? 0;
+  const hasShopping = ctx.projection.gaps.some(row => !row.unchecked);
+  return `<section class="card stack checklist-water" aria-labelledby="checklist-water">
+    <div class="section-head">
+      <h2 id="checklist-water">${icon('droplet')} Drinking water</h2>
+      <span class="checklist-goal-amount">Aim for ${inLitres(water.drinkingGoal)}</span>
     </div>
-    <div class="stack plan-water">
-      <h2>${icon('droplet')} Drinking water</h2>
-      <dl class="plan-water-amounts">
-        <div><dt>Goal</dt><dd>${inLitres(water.drinkingGoal)}</dd></div>
-        <div><dt>You have</dt><dd>${known ? inLitres(water.stored) : 'Not counted yet'}</dd></div>
-        <div><dt>Still to buy</dt><dd>${known ? inLitres(waterGap) : 'Check first'}</dd></div>
-      </dl>
-      ${known && waterGap > 0 ? `<p>Buy ${bottlesFor(waterGap)}.</p>`
-        : known ? '<p>You have enough drinking water for this goal.</p>'
-          : `<p>If you have none, look for ${bottlesFor(water.drinkingGoal)}.</p>`}
-      ${known ? `<p class="muted">Your drinking water lasts ${water.coveredDays === horizon ? 'at least ' : ''}${dayCount(water.coveredDays)}.${joint?.coveredDays == null ? '' : ` Food and water together cover ${joint.coveredDays === horizon ? 'at least ' : ''}${dayCount(joint.coveredDays)}.`}</p>` : ''}
-    </div>
+    ${known ? `<dl class="checklist-water-amounts">
+      <div><dt>You have</dt><dd>${inLitres(water.stored)}
+        <small>Covers ${water.coveredDays === horizon ? 'at least ' : ''}${dayCount(water.coveredDays)}</small></dd></div>
+      <div><dt>To buy</dt><dd>${need ? inLitres(need) : 'Enough for now'}</dd></div>
+    </dl>
+    ${need ? `<p>Buy ${bottlesFor(need)}.</p>` : ''}
+    ${joint?.coveredDays == null ? '' : `<p class="muted">Food and water together cover ${joint.coveredDays === horizon ? 'at least ' : ''}${dayCount(joint.coveredDays)}.</p>`}
     <div class="row-actions">
-      ${known
-        ? `${button('shopping', 'See what to buy', 'primary', 'id="plan-next-action"')}${settings.budgetPence == null ? button('shopping-budget', 'Set a budget') : ''}`
-        : `${button('add-water', 'Add water I have', 'primary', 'id="plan-next-action"')}${button('mark-water-zero', 'I have no stored water')}`}
-    </div>
+      ${hasShopping ? button('shopping', 'See shopping list', 'primary') : ''}
+      ${button('check-water', 'Water details', 'secondary', 'id="checklist-water-action"')}
+    </div>`
+    : `<p>Count the bottles you already have.</p>
+    ${button('check-water', 'Count water', 'primary', 'id="checklist-water-action"')}`}
   </section>`;
 }
 
@@ -116,15 +116,6 @@ function goalPreview(state, people, goalDays) {
   return { ...state, settings, meals: state.meals.map(meal => validateMeal(meal, settings, state.products)) };
 }
 
-function planningModel(ctx, state, budgetCache) {
-  const model = shopping(state, { today: ctx.today, includeEffects: false });
-  const { people } = state.settings;
-  if (budgetCache?.has(people)) return { ...model, budgetCoverage: budgetCache.get(people) };
-  const coverage = budgetCoverage(state, { today: ctx.today });
-  budgetCache?.set(people, coverage);
-  return { ...model, budgetCoverage: coverage };
-}
-
 function renderCost(model) {
   const partial = model.pricedCount > 0 && (model.unknownCount > 0 || model.uncheckedCount > 0);
   const price = !model.rows.length || model.pricedCount > 0
@@ -132,8 +123,7 @@ function renderCost(model) {
   return `<span>${partial ? 'Priced items' : 'Estimated cost'}</span> <strong>${e(price)}</strong>`;
 }
 
-function renderBudget(model) {
-  const cover = model.budgetCoverage;
+function renderBudget(cover) {
   if (!cover) return '';
   const scope = cover?.mode === 'joint' ? 'food and drinking water' : 'drinking water';
   const moreMayBeCovered = cover.days > 0 && ['horizon', 'unpriced', 'search-limit', 'free-packs'].includes(cover.limitedBy);
@@ -151,40 +141,70 @@ function renderBudget(model) {
   </section>`;
 }
 
-function renderGoalNumbers(model, started) {
-  const waterGoal = model.forecast.water.drinkingGoal;
-  const partial = model.pricedCount && (model.unknownCount || model.uncheckedCount);
-  return `${started ? (partial ? '<p class="muted plan-estimate-note">Includes the items with prices and checked cupboard amounts.</p>' : '')
-    : `<p class="plan-goal-water">For drinking, aim for <strong>${inLitres(waterGoal)}</strong>.
-      ${waterGoal > 0 ? `<span>That’s ${bottlesFor(waterGoal)}.</span>` : ''}</p>`}`;
-}
-
-function renderQuickGoals(ctx, model) {
+function showGoal(ctx) {
   const { people, goalDays } = ctx.state.settings;
-  const peopleValue = people || 1;
-  const peopleMax = Math.max(8, peopleValue);
   const daysMax = Math.max(initialDaysRange, goalDays, ctx.ui.daysRange ?? 0);
-  return `<form class="plan-quick stack${people ? '' : ' card'}" data-quick-goals>
-    ${people ? '' : '<h2>Start with your household</h2>'}
-    <div class="plan-ranges">
-      ${rangeField({ name: 'quickPeople', label: 'People', value: peopleValue, min: 1, max: peopleMax, display: peopleCount(peopleValue) })}
-      <div class="plan-duration">
-        ${rangeField({ name: 'quickDays', label: 'Days to stockpile for', value: goalDays, min: 1, max: daysMax, display: dayCount(goalDays) })}
-        <div class="plan-duration-cost" data-plan-cost>${renderCost(model)}</div>
-        <div class="plan-duration-range">
-          <span aria-hidden="true">1 day</span>
-          <button class="duration-more" type="button" data-extend-duration${daysMax >= maxGoalDays ? ' hidden' : ''}>Plan past ${dayCount(daysMax)}</button>
-          <span data-duration-max${daysMax >= maxGoalDays ? '' : ' hidden'}>${dayCount(daysMax)}</span>
-        </div>
+  const current = shopping(ctx.state, { today: ctx.today, includeEffects: false });
+  ctx.showDialog('Change your household goal', `<form class="plan-quick stack" data-quick-goals>
+    ${quantityStepper({ name: 'goalPeople', label: 'People', value: people, max: 50 })}
+    <div class="plan-duration">
+      ${rangeField({ name: 'goalDays', label: 'Days to stockpile for', value: goalDays, min: 1, max: daysMax, display: dayCount(goalDays) })}
+      <div class="plan-duration-cost" data-plan-cost>${renderCost(current)}</div>
+      <div class="plan-duration-range">
+        <span aria-hidden="true">1 day</span>
+        <button class="duration-more" type="button" data-extend-duration${daysMax >= maxGoalDays ? ' hidden' : ''}>Plan past ${dayCount(daysMax)}</button>
+        <span data-duration-max${daysMax >= maxGoalDays ? '' : ' hidden'}>${dayCount(daysMax)}</span>
       </div>
     </div>
-    <div data-plan-estimate>${renderGoalNumbers(model, Boolean(people))}</div>
+    <p class="plan-goal-water">Aim for <strong data-goal-water>${inLitres(current.forecast.water.drinkingGoal)}</strong> of drinking water.</p>
     <p class="sr-only" data-goal-status role="status"></p>
-    ${people ? '' : `<div class="plan-start-actions">
-      <button type="submit" class="button primary">Make my plan</button>
-      ${button('start-record', 'Add what I already have')}
-    </div>`}
-  </form>`;
+    ${dialogActions('Save goal')}
+  </form>`, content => {
+    const form = content.querySelector('form');
+    const count = form.elements.goalPeople;
+    const duration = form.elements.goalDays;
+    const extend = form.querySelector('[data-extend-duration]');
+    const maxLabel = form.querySelector('[data-duration-max]');
+    const status = form.querySelector('[data-goal-status]');
+    let frame = 0;
+    function preview() {
+      frame = 0;
+      if (!form.isConnected || !count.checkValidity()) return;
+      const state = goalPreview(ctx.state, count.valueAsNumber, duration.valueAsNumber);
+      const model = shopping(state, { today: ctx.today, includeEffects: false });
+      form.querySelector('[data-plan-cost]').innerHTML = renderCost(model);
+      form.querySelector('[data-goal-water]').textContent = inLitres(model.forecast.water.drinkingGoal);
+    }
+    form.addEventListener('input', event => {
+      if (event.target !== count && event.target !== duration) return;
+      showRangeValue(duration, dayCount(duration.valueAsNumber));
+      if (!frame) frame = window.requestAnimationFrame(preview);
+    });
+    form.addEventListener('change', event => {
+      if (event.target !== count && event.target !== duration) return;
+      window.cancelAnimationFrame(frame);
+      preview();
+      status.textContent = `Drinking water target ${form.querySelector('[data-goal-water]').textContent}. ${form.querySelector('[data-plan-cost]').textContent}.`;
+    });
+    extend.addEventListener('click', () => {
+      const next = Math.min(maxGoalDays, Number(duration.max) * 2);
+      ctx.ui.daysRange = next;
+      duration.max = next;
+      extend.textContent = `Plan past ${dayCount(next)}`;
+      extend.hidden = next >= maxGoalDays;
+      maxLabel.hidden = next < maxGoalDays;
+      maxLabel.textContent = dayCount(next);
+      status.textContent = `The days slider now goes up to ${dayCount(next)}.`;
+      duration.focus({ preventScroll: true });
+    });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      window.cancelAnimationFrame(frame);
+      if (!ctx.commit(draft => goalPreview(draft, count.valueAsNumber, duration.valueAsNumber))) return;
+      ctx.closeDialog();
+      ctx.toast('Goal saved.');
+    });
+  });
 }
 
 function planSection(ctx, key, title, inner) {
@@ -198,19 +218,8 @@ function renderSetup(ctx) {
   return planSection(ctx, 'household', 'Household settings', `
     ${settings.nation ? `<p class="muted">${e(nations[settings.nation])}</p>` : ''}
     <div class="plan-toolbar">${button('household', 'Edit household')}${button('starter', 'Stockpile targets')}${button('print', 'Print or save A4')}</div>
-    ${renderManualNeeds(settings)}${settings.path === 'build' ? renderStarterSummary(ctx) : ''}
+    ${renderManualNeeds(settings)}
   `);
-}
-
-function renderStarterSummary(ctx) {
-  const { products, settings } = ctx.state;
-  const targetItems = products.filter(product => product.id !== 'water' && !settings.hiddenCategories?.includes(product.category) && (product.target > 0 || product.dailyRate > 0));
-  const toCheck = ctx.projection.gaps.filter(gap => gap.slot === 'stockpile').map(gap => gap.productId);
-  const unquantified = products.some(product => product.id === 'nappies' && !settings.hiddenCategories?.includes(product.category) && !product.target && !product.dailyRate && settings.manualNeeds?.infant?.enabled);
-  if (!targetItems.length && !unquantified) return '';
-  return `<details><summary>Starter supplies${toCheck.length ? ` · ${e(toCheck.length)} to review` : ''}</summary>
-    <ul class="compact-list">${targetItems.map(product => `<li><strong>${e(product.name)}</strong> · ${amount(product.dailyRate || product.target, product.unit)}${product.dailyRate ? ' a day' : ''}<p class="muted">${e(product.targetSource || 'Household target')}</p></li>`).join('')}${unquantified ? '<li><strong>Nappies</strong> · Still to plan</li>' : ''}</ul>
-  </details>`;
 }
 
 function renderManualNeeds(settings) {
@@ -284,16 +293,13 @@ function renderCalculations(ctx) {
 }
 
 export function renderPlan(ctx) {
-  const { people, goalDays } = ctx.state.settings;
-  const started = people > 0;
-  const model = planningModel(ctx, goalPreview(ctx.state, people || 1, goalDays));
-  const goals = renderQuickGoals(ctx, model);
+  const cover = budgetCoverage(ctx.state, { today: ctx.today });
   return `<div class="stack plan-screen">
-    <div data-plan-overview>${renderOverview(ctx)}</div>
-    ${started ? `<div data-plan-budget${model.budgetCoverage ? '' : ' hidden'}>${renderBudget(model)}</div>` : goals}
-    <div data-plan-food>${renderFoodGuide(ctx)}</div>
-    ${started ? planSection(ctx, 'goals', 'Change people or days', goals) : ''}
-    ${started ? `${renderMeals(ctx)}${renderSetup(ctx)}${renderCalculations(ctx)}` : ''}
+    ${renderChecklistHeader(ctx)}
+    ${renderWaterCheck(ctx)}
+    ${renderBudget(cover)}
+    ${renderFoodGuide(ctx)}
+    ${planSection(ctx, 'advanced', 'More options', `${renderMeals(ctx)}${renderSetup(ctx)}${renderCalculations(ctx)}`)}
   </div>`;
 }
 
@@ -323,17 +329,11 @@ function suggestSixMonths(today) {
   return new Date(Date.UTC(year, month + 5, Math.min(day, last))).toISOString().slice(0, 10);
 }
 
-function showHousehold(ctx, path = ctx.state.settings.path || 'build') {
+function showHousehold(ctx) {
   const { settings } = ctx.state;
-  const starter = !settings.path;
   const reviewSuggestion = suggestSixMonths(ctx.today);
-  ctx.showDialog(starter ? 'Set up your household' : 'Edit household', `<form class="stack" data-household>
-    ${rangeField({ name: 'householdPeople', label: 'People covered', value: settings.people || 1, min: 1, max: 50, display: peopleCount(settings.people || 1) })}
-    <div class="field-grid">
-      <label><span>UK nation <small>(optional)</small></span><select name="nation">${option('', 'Choose a nation', settings.nation)}${Object.entries(nations).map(([key, name]) => option(key, name, settings.nation)).join('')}</select></label>
-      <label><span>How to start</span><select name="path">${option('build', 'Build a stockpile', path)}${option('record', 'Record what I already have', path)}</select></label>
-    </div>
-    <p class="muted">Choose who uses the general drinking-water baseline. Make a separate household plan for infant feeding and other individual needs.</p>
+  ctx.showDialog('Household settings', `<form class="stack" data-household>
+    <label><span>UK nation <small>(optional)</small></span><select name="nation">${option('', 'Choose a nation', settings.nation)}${Object.entries(nations).map(([key, name]) => option(key, name, settings.nation)).join('')}</select></label>
     <details><summary>Water allowances and supplies</summary><div class="stack">
       <div class="field-grid">
         ${textField('Drinking water per person a day (litres)', 'waterPerPerson', settings.waterPerPerson / 1000, 'type="number" min="0.001" max="30" step="0.001" inputmode="decimal" required')}
@@ -356,13 +356,11 @@ function showHousehold(ctx, path = ctx.state.settings.path || 'build') {
       <p class="muted">Be Ready suggests a six-month kit review.</p>
       ${button('review-date', `Set ${formatDate(reviewSuggestion)}`, 'quiet')}
     </div></details>
-    ${dialogActions(starter ? 'Save household plan' : 'Save changes')}
+    ${dialogActions('Save changes')}
   </form>`, content => {
     const form = content.querySelector('form');
     const shared = form.elements.sharedWater;
     const separate = form.elements.preparationWater;
-    const people = form.elements.householdPeople;
-    people.addEventListener('input', () => showRangeValue(people, peopleCount(people.valueAsNumber)));
     const syncWater = () => { separate.disabled = shared.checked; };
     shared.addEventListener('change', syncWater);
     syncWater();
@@ -372,9 +370,7 @@ function showHousehold(ctx, path = ctx.state.settings.path || 'build') {
       const data = new FormData(form);
       const nextSettings = {
         ...settings,
-        people: Number(data.get('householdPeople')),
         nation: data.get('nation'),
-        path: data.get('path'),
         waterPerPerson: Math.round(Number(data.get('waterPerPerson')) * 1000),
         otherWaterPerDay: Math.round(Number(data.get('otherWaterPerDay')) * 1000),
         sharedWater: data.has('sharedWater'),
@@ -393,7 +389,6 @@ function showHousehold(ctx, path = ctx.state.settings.path || 'build') {
         draft.meals = draft.meals.map(meal => validateMeal(meal, nextSettings, draft.products));
       })) return;
       ctx.closeDialog();
-      if (starter && nextSettings.path === 'record') quickAdd(ctx, true);
       ctx.toast('Household saved');
     });
   });
@@ -407,10 +402,13 @@ function showStarter(ctx) {
   const { products, settings } = ctx.state;
   const categories = [...new Set(products.map(product => product.category).filter(Boolean))];
   const targetProducts = products.filter(product => product.id !== 'water' && !['stove', 'generator', 'petrol', 'manual'].includes(product.kind));
-  ctx.showDialog('Stockpile targets', `<form class="stack">
-    <p>Choose the categories to plan for. Enter a fixed amount or a usual daily amount for each item. Leave a quantity blank if it needs planning.</p>
-    ${fieldset('Show categories', categories.map(category => check(categoryName(category), 'categories', !settings.hiddenCategories?.includes(category), '', `value="${e(category)}"`)).join(''))}
-    <div class="stack">${categories.filter(category => targetProducts.some(product => product.category === category)).map(category => `<details ${targetProducts.some(item => item.category === category && item.target > 0) ? 'open' : ''}><summary>${e(categoryName(category))}</summary>
+  ctx.showDialog('Choose supplies for your list', `<form class="stack">
+    ${check('Show example lunch foods', 'starterFood', settings.starterFood !== false)}
+    ${check('Show other household basics', 'starterKit', settings.starterKit === true, 'Includes a torch, spare batteries, a tin opener and hygiene items.')}
+    <details><summary>Choose categories</summary>
+      ${fieldset('Show categories', categories.map(category => check(categoryName(category), 'categories', !settings.hiddenCategories?.includes(category), '', `value="${e(category)}"`)).join(''))}
+    </details>
+    <div class="stack">${categories.filter(category => targetProducts.some(product => product.category === category)).map(category => `<details><summary>${e(categoryName(category))} amounts</summary>
       <div class="stack">${targetProducts.filter(product => product.category === category).map(product => {
         const unit = product.unit === 'ml' ? 'ml' : product.unit === 'g' ? 'g' : 'items';
         const currentType = product.dailyRate > 0 ? 'rate' : 'fixed';
@@ -421,13 +419,14 @@ function showStarter(ctx) {
           ${textField(`${product.name} amount (${unit})`, `target-${product.id}`, currentValue > 0 ? currentValue : '', 'type="number" min="0" max="10000000" step="1" inputmode="numeric"')}</div>
         </div>`;
       }).join('')}</div></details>`).join('')}</div>
-    <p class="muted">The drinking-water target is set in Edit household. Meal ingredients use the selected portions.</p>
-    ${dialogActions('Save targets')}
+    ${dialogActions('Save supplies')}
   </form>`, content => {
     content.querySelector('form').addEventListener('submit', event => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       if (!ctx.commit(draft => {
+        draft.settings.starterFood = data.has('starterFood');
+        draft.settings.starterKit = data.has('starterKit');
         draft.settings.hiddenCategories = categories.filter(category => !data.getAll('categories').includes(category));
         draft.products = draft.products.map(product => {
           if (product.id === 'water') return product;
@@ -440,7 +439,7 @@ function showStarter(ctx) {
         });
       })) return;
       ctx.closeDialog();
-      ctx.toast('Targets saved');
+      ctx.toast('Supplies saved.');
     });
   });
 }
@@ -1026,98 +1025,8 @@ function addStarterLunch(ctx) {
   });
 }
 
-function bindQuickGoals(ctx, screen) {
-  const form = screen.querySelector('[data-quick-goals]');
-  const people = form.elements.quickPeople;
-  const days = form.elements.quickDays;
-  const extend = form.querySelector('[data-extend-duration]');
-  const maxLabel = form.querySelector('[data-duration-max]');
-  const started = ctx.state.settings.people > 0;
-  const budgetCache = new Map();
-  let frame = 0;
-
-  function updateValues() {
-    showRangeValue(people, peopleCount(people.valueAsNumber));
-    showRangeValue(days, dayCount(days.valueAsNumber));
-  }
-
-  function preview() {
-    frame = 0;
-    if (!form.isConnected) return;
-    const state = goalPreview(ctx.state, people.valueAsNumber, days.valueAsNumber);
-    const model = planningModel(ctx, state, budgetCache);
-    if (started) {
-      screen.querySelector('[data-plan-overview]').innerHTML = renderOverview({ ...ctx, state, projection: model.forecast });
-      const budget = screen.querySelector('[data-plan-budget]');
-      budget.innerHTML = renderBudget(model);
-      budget.hidden = !model.budgetCoverage;
-    }
-    screen.querySelector('[data-plan-food]').innerHTML = renderFoodGuide({ ...ctx, foodGuidePreview: state.settings });
-    form.querySelector('[data-plan-cost]').innerHTML = renderCost(model);
-    form.querySelector('[data-plan-estimate]').innerHTML = renderGoalNumbers(model, started);
-    return model;
-  }
-
-  function save() {
-    updateValues();
-    if (started && people.valueAsNumber === ctx.state.settings.people && days.valueAsNumber === ctx.state.settings.goalDays) return;
-    window.cancelAnimationFrame(frame);
-    frame = 0;
-    if (started) ctx.ui.openPlanSections.goals = true;
-    if (!ctx.commit(draft => goalPreview(draft, people.valueAsNumber, days.valueAsNumber))) {
-      if (started) {
-        people.value = ctx.state.settings.people;
-        days.value = ctx.state.settings.goalDays;
-        updateValues();
-        preview();
-      }
-      return;
-    }
-    const status = ctx.root.querySelector('[data-goal-status]');
-    const cost = ctx.root.querySelector('[data-plan-cost]');
-    const coverage = ctx.root.querySelector('[data-budget-result]');
-    const target = fmtWater(people.valueAsNumber * days.valueAsNumber * ctx.state.settings.waterPerPerson);
-    status.textContent = `Goal saved. Drinking water target ${target}. ${cost.textContent}.${coverage ? ` Within budget, ${coverage.textContent}.` : ''}`;
-    if (!started) {
-      window.scrollTo({ top: 0, behavior: 'instant' });
-      ctx.root.focus({ preventScroll: true });
-    }
-  }
-
-  extend.addEventListener('click', () => {
-    const next = Math.min(maxGoalDays, Number(days.max) * 2);
-    ctx.ui.daysRange = next;
-    days.max = next;
-    extend.textContent = `Plan past ${dayCount(next)}`;
-    extend.hidden = next >= maxGoalDays;
-    maxLabel.hidden = next < maxGoalDays;
-    maxLabel.textContent = dayCount(next);
-    form.querySelector('[data-goal-status]').textContent = `The days slider now goes up to ${dayCount(next)}.`;
-    days.focus({ preventScroll: true });
-  });
-  form.addEventListener('input', event => {
-    if (event.target !== people && event.target !== days) return;
-    updateValues();
-    if (!frame) frame = window.requestAnimationFrame(preview);
-  });
-  form.addEventListener('change', event => {
-    if (event.target !== people && event.target !== days) return;
-    if (started) save();
-    else {
-      window.cancelAnimationFrame(frame);
-      const model = preview();
-      form.querySelector('[data-goal-status]').textContent = `Drinking water target ${fmtWater(model.forecast.water.drinkingGoal)}. ${form.querySelector('[data-plan-cost]').textContent}.`;
-    }
-  });
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    if (!started) save();
-  });
-}
-
 export function bindPlan(ctx) {
   const screen = ctx.root.querySelector('.plan-screen');
-  bindQuickGoals(ctx, screen);
   ctx.ui.openPlanSections ??= {};
   for (const section of screen.querySelectorAll('[data-plan-section]')) {
     section.addEventListener('toggle', () => {
@@ -1128,13 +1037,18 @@ export function bindPlan(ctx) {
     const control = event.target.closest('[data-plan]');
     if (!control) return;
     switch (control.dataset.plan) {
-      case 'start-record':
-        if (ctx.commit(draft => { draft.settings.path = 'record'; }, { render: false })) quickAdd(ctx, true);
-        break;
-      case 'add-water': quickAdd(ctx, 'water'); break;
+      case 'change-goal': showGoal(ctx); break;
+      case 'check-water': openQuickCheck(ctx, 'water'); break;
+      case 'check-food': openQuickCheck(ctx, control.dataset.product); break;
       case 'record-ingredient': quickAdd(ctx, control.dataset.product); break;
-      case 'mark-water-zero':
-        if (ctx.commit(draft => applyStockChange(draft, { type: 'correct', productId: 'water', quantity: 0 }))) ctx.toast('No drinking water recorded');
+      case 'skip-food':
+        if (ctx.commit(draft => { draft.settings.starterFood = false; })) ctx.toast('Food suggestions removed.');
+        break;
+      case 'show-food':
+        if (ctx.commit(draft => {
+          draft.settings.starterFood = true;
+          draft.settings.path = 'build';
+        })) ctx.toast('Food suggestions added.');
         break;
       case 'household': showHousehold(ctx); break;
       case 'scenario': showScenario(ctx); break;

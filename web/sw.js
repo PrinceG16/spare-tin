@@ -1,4 +1,4 @@
-const cacheName = 'spare-tin-1.2.0';
+const cacheName = 'spare-tin-1.3.0';
 const assets = [
   './', 'index.html', 'app.js', 'ui.js', 'state.js', 'engine.js', 'catalogue.js', 'plan.js',
   'stock.js', 'shopping.js', 'food-guide.js', 'print.js', 'styles.css', 'manifest.webmanifest', 'icon.png',

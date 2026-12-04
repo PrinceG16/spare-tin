@@ -1,5 +1,6 @@
 import * as catalogue from './catalogue.js';
-import { applyStockChange, batchStatus, dateEnd, shopping } from './engine.js';
+import { applyStockChange, batchStatus, dateEnd, shopping, undoStockChange } from './engine.js';
+import { openQuickCheck } from './stock.js';
 import { cupboardQuantity } from './stock.js';
 import { escape, formatDate, formatMoney, formatQuantity, icon, quantityStepper, rangeField, showRangeValue, syncQuantityStepper } from './ui.js';
 
@@ -104,7 +105,10 @@ function packText(product, packSize, packs) {
   const [knownSize, singular, plural = singular + 's'] = containerNames.get(product.id) ?? [];
   if (knownSize === packSize) {
     const container = packs === 1 ? singular : plural;
-    if (product.basis === 'drained') return `${packs} ${container} · ${size} drained${packs === 1 ? '' : ' each'}`;
+    if (product.basis === 'drained') {
+      const label = catalogue.starterFoods.find(food => food.productId === product.id)?.packLabel ?? `${size} drained`;
+      return `${packs} ${container} · ${label}${packs === 1 ? '' : ' each'}`;
+    }
     return `${packs} × ${size} ${container}`;
   }
   return `${packs} × ${size} ${packs === 1 ? 'pack' : 'packs'}`;
@@ -190,9 +194,20 @@ function linkList(ctx, row) {
     </div>`;
 }
 
-function purchaseButton(row, style = 'primary') {
+function boughtAmount(row) {
+  if (row.product.unit === 'count' && row.packSize === 1) return amountText(row.product, row.packs);
+  const [size, singular, plural = singular + 's'] = containerNames.get(row.productId) ?? [];
+  if (size === row.packSize) return `${row.packs} ${row.packs === 1 ? singular : plural}`;
+  return `${row.packs} ${row.packs === 1 ? 'pack' : 'packs'}`;
+}
+
+function purchaseButtons(row) {
   const id = escape(row.productId);
-  return `<button type="button" class="button ${style}" id="shop-purchase-${id}" data-shopping-action="purchase" data-product-id="${id}">Record purchase</button>`;
+  const quick = row.packSize * row.packs <= maximumStoredAmount;
+  return `<div class="shopping-row-actions">
+    ${quick ? `<button type="button" class="button primary" id="shop-bought-${id}" data-shopping-action="bought" data-product-id="${id}" aria-describedby="shop-name-${id} shop-pack-summary-${id}">Bought ${escape(boughtAmount(row))}</button>` : ''}
+    <button type="button" class="button ${quick ? 'secondary' : 'primary'}" id="shop-purchase-${id}" data-shopping-action="purchase" data-product-id="${id}">${quick ? 'Different amount' : 'Record purchase'}</button>
+  </div>`;
 }
 
 function shoppingOptions(ctx, row) {
@@ -201,17 +216,16 @@ function shoppingOptions(ctx, row) {
   const otherChoices = row.choices?.filter(choice => choice.packSize !== row.packSize && choice.costPence != null) ?? [];
   return `
       <details class="shopping-options">
-        <summary>${planned ? 'Planned · ' : ''}Pack, price and shop links</summary>
+        <summary>${planned ? 'Planned · ' : ''}Price and other options</summary>
         <div class="stack">
-          ${row.unchecked ? `<p class="muted">If you need the full amount · ${escape(packText(row.product, row.packSize, row.packs))}</p>` : ''}
-          ${!row.unchecked && !row.extra ? '<p class="muted">No spare amount after filling this gap.</p>' : ''}
+          ${!row.extra ? '<p class="muted">No spare amount after filling this gap.</p>' : ''}
           ${row.separatePacks ? '<p class="muted">These meals need separate sealed packs when leftovers can’t be kept.</p>' : ''}
           ${priceDetails(row)}
           ${otherChoices.length ? `<ul class="shopping-recommendation-list">${otherChoices.map(choice => `<li>${escape(packText(row.product, choice.packSize, choice.packs))} · ${formatMoney(choice.costPence)} saved total</li>`).join('')}</ul>` : ''}
           <div class="shopping-row-actions">
-            <button type="button" class="button secondary" id="shop-pack-${id}" data-shopping-action="pack" data-product-id="${id}">Edit pack and price</button>
+            ${row.pricePence == null ? `<button type="button" class="button secondary" id="shop-price-${id}" data-shopping-action="price" data-product-id="${id}">Set shelf price</button>` : ''}
+            <button type="button" class="button quiet" id="shop-pack-${id}" data-shopping-action="pack" data-product-id="${id}">Change pack${row.pricePence == null ? '' : ' or price'}</button>
             <button type="button" class="button quiet" id="shop-mark-${id}" data-shopping-action="mark" data-product-id="${id}" aria-pressed="${planned}">${planned ? 'Planned' : 'Mark as planned'}</button>
-            ${row.unchecked ? purchaseButton(row, 'quiet') : ''}
           </div>
           ${linkList(ctx, row)}
         </div>
@@ -237,21 +251,18 @@ function shoppingRow(ctx, row, forecast) {
     <article id="shop-row-${id}" class="card shopping-row stack" tabindex="-1" aria-labelledby="shop-name-${id}">
       <div class="section-head">
         <h3 id="shop-name-${id}">${escape(product.name)}</h3>
-        <span class="status">${escape(cost)}</span>
       </div>
       <dl class="shopping-measures">
         <div><dt>You have</dt><dd>${escape(have)}</dd></div>
         <div><dt>Still need</dt><dd>${escape(need)}</dd></div>
       </dl>
       ${usable < recorded ? `<p class="muted">${escape(amountText(product, usable))} can be used today. Check dates in Cupboard.</p>` : ''}
-      <p class="shopping-pack-summary"><strong>Buy ${escape(pack)}</strong>
+      <p id="shop-pack-summary-${id}" class="shopping-pack-summary"><strong>Buy ${escape(pack)}</strong>
         ${row.extra ? `<span class="muted"> · ${escape(amountText(product, row.extra) + basis)} spare</span>` : ''}
       </p>
+      <p class="muted">${escape(cost)}</p>
       ${effect ? `<p class="muted">${escape(effect)}</p>` : ''}
-      <div class="shopping-row-actions">
-        ${purchaseButton(row)}
-        ${row.pricePence == null ? `<button type="button" class="button secondary" id="shop-price-${id}" data-shopping-action="price" data-product-id="${id}">Set shelf price</button>` : ''}
-      </div>
+      ${purchaseButtons(row)}
       ${shoppingOptions(ctx, row)}
     </article>`;
 }
@@ -277,33 +288,57 @@ function shoppingResults(ctx, model) {
       </section>`;
 }
 
+function checkItem(row, suggested) {
+  const id = escape(row.productId);
+  const amount = amountText(row.product, row.quantity);
+  const basis = row.product.basis === 'drained' ? ' drained' : '';
+  return `<article id="shop-row-${id}" class="shopping-check-row" tabindex="-1" aria-labelledby="shop-name-${id}">
+    <div class="section-head">
+      <div><h3 id="shop-name-${id}">${escape(row.product.name)}</h3>
+        <p class="muted">${suggested ? 'Suggested' : 'Plan amount'} · ${escape(amount + basis)}</p></div>
+      <button type="button" class="button secondary" id="shop-check-${id}" data-shopping-action="check" data-product-id="${id}" aria-describedby="shop-name-${id}">Check stock</button>
+    </div>
+  </article>`;
+}
+
 function uncheckedShopping(ctx, model) {
   const rows = model.rows.filter(row => row.unchecked);
   if (!rows.length) return '';
-  const open = ctx.ui.shoppingCheckOpen ?? rows.length === model.rows.length;
+  const suggestions = rows.filter(row => row.product.targetSource === 'Spare Tin starting suggestion');
+  const planned = rows.filter(row => !suggestions.includes(row));
+  const open = ctx.ui.shoppingCheckOpen ?? (!ctx.ui.shoppingReceipt && rows.length === model.rows.length);
   return `
     <details class="card shopping-check-list" ${open ? 'open' : ''}>
       <summary>Check at home · ${rows.length} ${rows.length === 1 ? 'item' : 'items'}</summary>
       <p class="muted">Record what you have to see if you need to buy anything.</p>
       <div class="stack">
-        ${rows.map(row => {
-          const id = escape(row.productId);
-          const amount = amountText(row.product, row.quantity);
-          const basis = row.product.basis === 'drained' ? ' drained' : '';
-          const [packSize] = containerNames.get(row.productId) ?? [];
-          const quantity = packSize === row.packSize ? packText(row.product, row.packSize, row.packs) : amount + basis;
-          const kind = row.product.targetSource === 'Spare Tin starting suggestion' ? 'Suggested' : 'Plan amount';
-          return `<article id="shop-row-${id}" class="shopping-check-row stack" tabindex="-1" aria-labelledby="shop-name-${id}">
-            <div class="section-head">
-              <div><h3 id="shop-name-${id}">${escape(row.product.name)}</h3>
-                <p class="muted">${kind} · ${escape(quantity)}</p></div>
-              <button type="button" class="button secondary" id="shop-check-${id}" data-shopping-action="check" data-product-id="${id}">Check stock</button>
-            </div>
-            ${shoppingOptions(ctx, row)}
-          </article>`;
-        }).join('')}
+        ${planned.map(row => checkItem(row, false)).join('')}
+        ${suggestions.length ? `<details class="shopping-other-check">
+          <summary>Other suggested items · ${suggestions.length}</summary>
+          <div class="stack">${suggestions.map(row => checkItem(row, true)).join('')}</div>
+        </details>` : ''}
       </div>
     </details>`;
+}
+
+function latestStockChange(state) {
+  return state.history.findLast(entry => entry.type !== 'undo' && !entry.undone);
+}
+
+function shoppingReceipt(ctx) {
+  const entry = ctx.state.history.find(item => item.id === ctx.ui.shoppingReceipt && !item.undone);
+  if (!entry) return '';
+  const product = ctx.state.products.find(item => item.id === entry.productId);
+  if (!product) return '';
+  const canUndo = latestStockChange(ctx.state)?.id === entry.id;
+  const added = amountText(product, entry.quantity);
+  return `<section class="card shopping-receipt" id="shopping-receipt" tabindex="-1" aria-labelledby="shopping-receipt-title">
+    <div>
+      <h2 id="shopping-receipt-title">Purchase recorded</h2>
+      <p>${escape(product.name)} · ${escape(added)} added to Cupboard.</p>
+    </div>
+    ${canUndo ? '<button type="button" class="button secondary" data-shopping-action="undo-purchase">Undo</button>' : ''}
+  </section>`;
 }
 
 export function renderShopping(ctx) {
@@ -318,6 +353,7 @@ export function renderShopping(ctx) {
         <h1>Next shop</h1>
         ${model.rows.length ? `<button type="button" class="button secondary" data-shopping-action="copy">${icon('copy')} Copy list</button>` : ''}
       </header>
+      ${shoppingReceipt(ctx)}
       <div class="stack shopping-results" ${!hasShortage && model.rows.length ? 'hidden' : ''}>${shoppingResults(ctx, model)}</div>
       ${hasShortage ? '' : check}
       <details class="card shopping-budget-panel" ${budgetOpen ? 'open' : ''}>
@@ -482,6 +518,60 @@ function choosePack(ctx, row, focusPrice = false) {
   });
 }
 
+function purchaseChange(ctx, row, {
+  operationId = crypto.randomUUID(), batchId = crypto.randomUUID(),
+  packCount = row.packs, packSize = row.packSize, actualPricePence = null,
+  location = '', dateType = '', date = '',
+} = {}) {
+  return {
+    type: 'add',
+    source: 'purchase',
+    date: ctx.today,
+    operationId,
+    actualPricePence,
+    packCount,
+    batch: {
+      id: batchId,
+      productId: row.productId,
+      quantity: packCount * packSize,
+      location,
+      packSize,
+      packCount,
+      packState: 'sealed',
+      ...(date ? { date, dateType } : {}),
+    },
+  };
+}
+
+function savePurchase(ctx, action) {
+  if (!ctx.commit(draft => applyStockChange(draft, action), { render: false })) return false;
+  ctx.ui.shoppingReceipt = action.operationId;
+  ctx.closeDialog();
+  ctx.render();
+  window.requestAnimationFrame(() => {
+    const receipt = document.getElementById('shopping-receipt');
+    receipt?.focus({ preventScroll: true });
+    receipt?.scrollIntoView({ block: 'nearest' });
+  });
+  return true;
+}
+
+function undoPurchase(ctx) {
+  const operationId = ctx.ui.shoppingReceipt;
+  let productId;
+  const undone = ctx.commit(draft => {
+    const latest = latestStockChange(draft);
+    if (!operationId || latest?.id !== operationId) throw new Error('The latest cupboard change can be undone from Cupboard.');
+    productId = latest.productId;
+    return undoStockChange(draft, ctx.today);
+  }, { render: false });
+  if (!undone) return;
+  delete ctx.ui.shoppingReceipt;
+  ctx.ui.shoppingProduct = productId;
+  ctx.render();
+  ctx.toast('Purchase undone.');
+}
+
 function recordPurchase(ctx, row) {
   const operationId = crypto.randomUUID();
   const batchId = crypto.randomUUID();
@@ -578,34 +668,23 @@ function recordPurchase(ctx, row) {
         showError(form, 'Choose a date type and enter a real date or month.', dateType ? form.elements.date : form.elements.dateType);
         return;
       }
-      const action = {
-        type: 'add',
-        source: 'purchase',
-        date: ctx.today,
+      const action = purchaseChange(ctx, row, {
         operationId,
+        batchId,
         actualPricePence,
         packCount,
-        batch: {
-          id: batchId,
-          productId: row.productId,
-          quantity: packCount * packSize,
-          location: String(data.get('location')).trim(),
-          packSize,
-          packCount,
-          packState: 'sealed',
-          ...(date ? { date, dateType } : {}),
-        },
-      };
+        packSize,
+        location: String(data.get('location')).trim(),
+        date,
+        dateType,
+      });
       try {
         recorded = true;
         form.querySelector('button[type=submit]').disabled = true;
-        if (ctx.commit(draft => applyStockChange(draft, action)) === false) {
+        if (!savePurchase(ctx, action)) {
           recorded = false;
           form.querySelector('button[type=submit]').disabled = false;
-          return;
         }
-        ctx.closeDialog();
-        ctx.toast(`Added ${formatQuantity(action.batch.quantity, row.product.unit)} to your cupboard.`);
       } catch {
         recorded = false;
         form.querySelector('button[type=submit]').disabled = false;
@@ -671,8 +750,9 @@ export function bindShopping(ctx) {
   if (focusedProduct && !openBudget) {
     const target = document.getElementById(`shop-row-${focusedProduct}`);
     if (target) window.requestAnimationFrame(() => {
-      const check = target.closest('.shopping-check-list');
-      if (check) check.open = true;
+      for (let details = target.closest('details'); details; details = details.parentElement.closest('details')) {
+        details.open = true;
+      }
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'center' });
     });
@@ -749,8 +829,12 @@ export function bindShopping(ctx) {
       return;
     }
     const button = event.target.closest('[data-shopping-action]');
-    if (!button) return;
+    if (!button || button.disabled || !button.isConnected) return;
     const action = button.dataset.shoppingAction;
+    if (action === 'undo-purchase') {
+      undoPurchase(ctx);
+      return;
+    }
     if (action === 'exact-budget') {
       editExactBudget(ctx, savedBudget);
       return;
@@ -776,8 +860,12 @@ export function bindShopping(ctx) {
     const row = currentModel.rows.find(candidate => candidate.productId === id);
     if (!row) return;
     if (action === 'check') {
-      ctx.ui.addProduct = id;
-      ctx.go('stock');
+      openQuickCheck(ctx, id);
+      return;
+    }
+    if (action === 'bought') {
+      button.disabled = true;
+      if (!savePurchase(ctx, purchaseChange(ctx, row))) button.disabled = false;
       return;
     }
     if (action === 'purchase') recordPurchase(ctx, row);

@@ -35,7 +35,6 @@ try {
 
 const requestedTab = location.hash.slice(1);
 if (Object.hasOwn(screens, requestedTab)) ui.tab = requestedTab;
-else if (state.settings.path && state.batches.length) ui.tab = 'stock';
 
 function toast(message) {
   window.clearTimeout(toastTimer);

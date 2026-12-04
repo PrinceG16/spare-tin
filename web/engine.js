@@ -1,3 +1,5 @@
+import { starterFoodPortions, starterFoods } from './catalogue.js';
+
 const SLOTS = ['breakfast', 'lunch', 'dinner'];
 const HOB = ['gasHob', 'electricHob'];
 const APPLIANCE = {
@@ -10,6 +12,8 @@ const APPLIANCE = {
 const METHOD_APPLIANCES = new Set(['none', 'gasHob', 'electricHob', 'microwave', 'kettle']);
 const DAY_MS = 86400000;
 const WATER = 'water';
+const STARTER_KIT_SOURCE = 'Spare Tin starting suggestion';
+const FOOD_STARTERS = new Map(starterFoods.map((food) => [food.productId, food]));
 const AVAILABLE_FROM = Symbol('availableFrom');
 const AVAILABLE_SLOT = Symbol('availableSlot');
 
@@ -319,6 +323,54 @@ function currentTotal(pools, productId, date, refrigerationAvailable = true) {
     .reduce((total, batch) => total + batch.quantity, 0);
 }
 
+function knownStock(state) {
+  return new Set([...list(state.stockKnown), ...list(state.batches).map((batch) => batch.productId)]);
+}
+
+function hasFoodRequirements(profile) {
+  return Boolean(profile?.diet && profile.diet !== 'unrestricted' ||
+    list(profile?.avoided).length || list(profile?.allergies).length);
+}
+
+function stockpileRows(state, today, products, pools, known, fridge) {
+  const settings = state.settings ?? {};
+  const people = positive(settings.people, 0);
+  const days = positive(settings.goalDays, 3);
+  const hidden = new Set(list(settings.hiddenCategories));
+  const activeDiners = list(settings.diners).slice(0, people);
+  const showFoodExample = people > 0 && settings.path === 'build' && settings.starterFood !== false &&
+    !list(state.meals).length && !hasFoodRequirements(settings) && !activeDiners.some(hasFoodRequirements);
+  const rows = [];
+  for (const product of products.values()) {
+    if (product.id === WATER || hidden.has(product.category)) continue;
+    const oldKit = product.targetSource === STARTER_KIT_SOURCE && product.category !== 'food';
+    if (oldKit && settings.starterKit !== true) continue;
+    let target = Math.max(integer(product.target), integer(product.dailyRate) * days);
+    let suggested = oldKit;
+    const starter = showFoodExample && !target && product.targetSource !== 'Household'
+      ? FOOD_STARTERS.get(product.id) : null;
+    if (starter) {
+      const portion = starter.quantity * people / starterFoodPortions;
+      const pack = positive(product.packSize, 1);
+      target = product.openRefrigeration ? Math.ceil(portion / pack) * pack * days : Math.ceil(portion * days);
+      suggested = true;
+    }
+    if (!target) continue;
+    const unchecked = !known.has(product.id);
+    const stored = unchecked ? null : currentTotal(pools, product.id, today, fridge);
+    const gap = Math.max(0, target - (stored ?? 0));
+    rows.push({ product, target, stored, unchecked, gap, suggested });
+  }
+  return rows;
+}
+
+export function stockpileTargets(state, today = localToday()) {
+  const products = new Map(list(state.products).map((product) => [product.id, product]));
+  const pools = poolStock(list(state.batches), products);
+  const fridge = Boolean(state.settings?.appliances?.fridge && !state.settings?.restrictions?.powerCut);
+  return stockpileRows(state, today, products, pools, knownStock(state), fridge);
+}
+
 function planDays(meals, people, cycleDays, products, dinerIds) {
   const cycle = Array.from({ length: cycleDays }, () => []);
   for (const meal of meals) {
@@ -350,7 +402,7 @@ function roundQuantity(quantity) {
   return Math.ceil(quantity - Number.EPSILON * Math.max(1, quantity) * 4);
 }
 
-export function forecast(state, { today = localToday(), restrictions, minimumHorizon = 30 } = {}) {
+export function forecast(state, { today = localToday(), restrictions, minimumHorizon = 30, includeTargets = true } = {}) {
   const settings = state.settings ?? {};
   const selectedRestrictions = restrictions ?? settings.restrictions ?? {};
   const people = positive(settings.people, 0);
@@ -366,14 +418,14 @@ export function forecast(state, { today = localToday(), restrictions, minimumHor
   const fridge = Boolean(settings.appliances?.fridge && !selectedRestrictions.powerCut);
   const products = new Map(list(state.products).map((product) => [product.id, product]));
   const batches = list(state.batches);
-  const initialPools = poolStock(batches, products);
-  const known = new Set([...list(state.stockKnown), ...batches.map((batch) => batch.productId)]);
+  const known = knownStock(state);
   const waterKnown = waterIsSet && (known.has(WATER) || daily === 0);
   const goals = new Map();
   const days = [];
   const goalWarnings = [];
   const drinkingPools = poolStock(batches, products);
   const pools = poolStock(batches, products);
+  const targets = includeTargets ? stockpileRows(state, today, products, pools, known, fridge) : [];
   const dinerIds = list(settings.diners).length === people && people > 0
     ? settings.diners.map((diner) => diner.id)
     : Array.from({ length: people }, (_, index) => 'diner-' + (index + 1));
@@ -504,15 +556,11 @@ export function forecast(state, { today = localToday(), restrictions, minimumHor
     });
   }
 
-  for (const product of products.values()) {
-    if (product.id === WATER || list(settings.hiddenCategories).includes(product.category)) continue;
-    if (product.targetSource && product.targetSource !== 'Household' && settings.path !== 'build') continue;
-    const target = Math.max(integer(product.target), integer(product.dailyRate) * goalDays);
-    const quantity = Math.max(0, target - currentTotal(initialPools, product.id, today, fridge));
+  for (const { product, gap, unchecked, suggested } of targets) {
     const prior = goals.get(product.id);
-    if (!prior || prior.quantity < quantity) {
-      if (prior) prior.quantity = quantity;
-      else addGap(product.id, quantity, goalDays, 'stockpile', 'Stockpile target');
+    if (!prior || prior.quantity < gap) {
+      if (prior) prior.quantity = gap;
+      else addGap(product.id, gap, goalDays, 'stockpile', suggested ? 'Starter suggestion' : 'Stockpile target', unchecked);
     }
   }
 
@@ -538,6 +586,7 @@ export function forecast(state, { today = localToday(), restrictions, minimumHor
     },
     food: { coveredDays: foodDays, known: foodDays != null, firstIssue: firstFoodSlot?.issue ?? null },
     joint: { coveredDays: jointDays, remaining: jointRemaining, limiting },
+    targets,
     gaps: [...goals.values()].sort((a, b) => a.firstDay - b.firstDay),
     goalWarnings,
   };
@@ -880,7 +929,7 @@ export function budgetCoverage(state, {
   const requestedHorizon = positive(horizon, 0);
   const project = (days, batches = state.batches) => forecast({
     ...state, batches, settings: { ...state.settings, goalDays: Math.max(1, days) },
-  }, { today, minimumHorizon: 1 });
+  }, { today, minimumHorizon: 1, includeTargets: false });
   const firstDay = project(1);
   const mode = knownMealDay(firstDay.days[0]) ? 'joint' : 'water';
   const result = {

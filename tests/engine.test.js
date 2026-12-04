@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { products as catalogue } from '../web/catalogue.js';
 import {
   applyStockChange, batchStatus, budgetCoverage, canonicalQuantity, dateEnd, forecast,
-  methodIssue, shopping, undoStockChange,
+  methodIssue, shopping, stockpileTargets, undoStockChange,
 } from '../web/engine.js';
 
 const today = '2026-12-03';
@@ -578,4 +579,125 @@ test('the drinking-water bound leaves room for long joint plans and excludes una
   assert.equal(estimate.days, 100);
   assert.equal(estimate.horizon, 100);
   assert.equal(estimate.spendPence, 0);
+});
+
+const starterPlan = (options = {}) => ({
+  ...state(),
+  settings: { ...defaults, path: 'build', people: 1 },
+  products: catalogue,
+  batches: [],
+  meals: [],
+  stockKnown: [],
+  ...options,
+});
+
+test('starter food targets are immediately available as unchecked shopping quantities', () => {
+  const saved = starterPlan();
+  const targets = stockpileTargets(saved, today);
+  const quantities = Object.fromEntries(targets.map(({ product, target }) => [product.id, target]));
+  assert.deepEqual(quantities, { crackers: 180, pineapple: 780, chickpeas: 720 });
+  assert.ok(targets.every(({ target, stored, unchecked, gap, suggested }) =>
+    stored === null && unchecked && target === gap && suggested));
+  const projection = forecast(saved, options);
+  assert.deepEqual(projection.targets, targets);
+  const list = shopping(saved, { ...options, includeEffects: false });
+  assert.equal(list.rows.find((row) => row.productId === 'pineapple').packs, 3);
+  assert.equal(list.rows.find((row) => row.productId === 'chickpeas').packs, 3);
+  assert.equal(list.rows.find((row) => row.productId === 'crackers').packs, 1);
+  assert.equal(list.pricedSubtotal, 0);
+  assert.equal(projection.food.coveredDays, null);
+  assert.deepEqual(saved.batches, []);
+  assert.deepEqual(saved.meals, []);
+});
+
+test('unchecked starter food prices cannot enter spend totals until its stock is counted', () => {
+  const blank = starterPlan({
+    offers: [{ id: 'chickpeas-pound', productId: 'chickpeas', packSize: 240, pricePence: 100, source: 'household' }],
+  });
+  const withWater = applyStockChange(blank, {
+    type: 'add', batch: batch('water-stock', 'water', 9000), date: today,
+  });
+  const unchecked = shopping(withWater, { ...options, budgetPence: 500, includeEffects: false });
+  assert.equal(unchecked.pricedSubtotal, 0);
+  assert.equal(unchecked.recommendation, null);
+  const checked = applyStockChange(withWater, {
+    type: 'correct', productId: 'chickpeas', quantity: 0, date: today,
+  });
+  const recorded = applyStockChange(checked, {
+    type: 'add', batch: batch('pouch', 'chickpeas', 240, { packSize: 240, packState: 'sealed' }), date: today,
+  });
+  const item = stockpileTargets(recorded, today).find(({ product }) => product.id === 'chickpeas');
+  assert.deepEqual([item.stored, item.gap, item.unchecked], [240, 480, false]);
+  const toBuy = shopping(recorded, { ...options, budgetPence: 500, includeEffects: false });
+  assert.equal(toBuy.pricedSubtotal, 200);
+  assert.equal(toBuy.pricedCount, 1);
+  assert.equal(budgetCoverage(recorded, { ...options, budgetPence: 500 }).mode, 'water');
+});
+
+test('starter targets respect food opt-outs, existing meals, hidden categories and authored targets', () => {
+  const base = starterPlan();
+  const ids = (plan) => stockpileTargets(plan, today).map(({ product }) => product.id);
+  assert.deepEqual(ids({ ...base, settings: { ...base.settings, starterFood: false } }), []);
+  assert.deepEqual(ids({ ...base, settings: { ...base.settings, path: 'record' } }), []);
+  assert.deepEqual(ids({ ...base, settings: { ...base.settings, hiddenCategories: ['food'] } }), []);
+  assert.deepEqual(ids({ ...base, meals: [meal('lunch', 'crackers')] }), []);
+  const kit = ids({ ...base, settings: { ...base.settings, starterKit: true } });
+  assert.ok(kit.includes('torch'));
+  const edited = {
+    ...base,
+    products: catalogue.map((product) => product.id === 'crackers' ? { ...product, targetSource: 'Household', target: 0 }
+      : product.id === 'torch' ? { ...product, targetSource: 'Household', target: 2 } : product),
+  };
+  assert.deepEqual(ids(edited), ['pineapple', 'chickpeas', 'torch']);
+  const torch = stockpileTargets(edited, today).find(({ product }) => product.id === 'torch');
+  assert.equal(torch.target, 2);
+  assert.equal(torch.suggested, false);
+});
+
+test('a saved meal requirement and household stock target share the same available quantity', () => {
+  const plan = starterPlan({
+    settings: { ...defaults, path: 'build', people: 1, goalDays: 1 },
+    products: catalogue.map((product) => product.id === 'crackers' ? { ...product, targetSource: 'Household', target: 270 } : product),
+    batches: [batch('water-stock', 'water', 3000), batch('crackers-stock', 'crackers', 100)],
+    meals: [meal('lunch', 'crackers', 200)],
+  });
+  const projection = forecast(plan, options);
+  const target = projection.targets.find(({ product }) => product.id === 'crackers');
+  const combined = projection.gaps.find(({ productId }) => productId === 'crackers');
+  assert.equal(target.gap, 170);
+  assert.equal(combined.quantity, 170);
+  assert.equal(combined.slot, 'lunch');
+  assert.equal(projection.food.coveredDays, 0);
+});
+
+test('household food requirements suppress example shopping without changing household targets', () => {
+  const base = starterPlan({
+    products: catalogue.map((product) => product.id === 'crackers' ? { ...product, targetSource: 'Household', target: 180 } : product),
+  });
+  const requirements = [
+    { diet: 'vegan' },
+    { avoided: ['chickpeas'] },
+    { allergies: ['wheat'] },
+    { diners: [{ id: 'one', diet: 'vegetarian' }] },
+    { diners: [{ id: 'one', allergies: ['wheat'] }] },
+  ];
+  for (const profile of requirements) {
+    const constrained = { ...base, settings: { ...base.settings, ...profile } };
+    const targets = stockpileTargets(constrained, today);
+    assert.deepEqual(targets.map(({ product, suggested }) => [product.id, suggested]), [['crackers', false]]);
+    const foodRows = shopping(constrained, { ...options, includeEffects: false }).rows.filter(({ product }) => product.category === 'food');
+    assert.deepEqual(foodRows.map(({ productId }) => productId), ['crackers']);
+  }
+  const inactive = {
+    ...base, settings: { ...base.settings, diners: [{ id: 'one' }, { id: 'two', avoided: ['pineapple'] }] },
+  };
+  assert.ok(stockpileTargets(inactive, today).some(({ product, suggested }) => product.id === 'pineapple' && suggested));
+
+  const confirmed = {
+    ...base,
+    settings: { ...base.settings, people: 2, allergies: ['sesame'] },
+    batches: [batch('confirmed-crackers', 'crackers', 900)],
+    meals: ['breakfast', 'lunch', 'dinner'].map((slot) => meal(slot, 'crackers')),
+  };
+  assert.equal(forecast(confirmed, options).food.coveredDays, 3);
 });

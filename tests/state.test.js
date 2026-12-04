@@ -33,3 +33,21 @@ test('rejects invalid backups before replacing the local plan', () => {
     ...good.plan.settings, goalDays: 10000,
   } } })), /invalid/);
 });
+
+test('an older plan opens with a visible default goal and keeps its cupboard counts', () => {
+  const legacy = freshState();
+  legacy.settings.people = 0;
+  legacy.settings.path = 'record';
+  delete legacy.settings.starterFood;
+  const recorded = applyStockChange(legacy, {
+    operationId: 'older-bottle', type: 'add', productId: 'water', date: '2026-12-03',
+    batch: { id: 'bottle', productId: 'water', quantity: 2000, location: 'Cupboard' },
+  });
+  const restored = readBackup(backupText(recorded)).plan;
+  assert.equal(restored.settings.people, 1);
+  assert.equal(restored.settings.goalDays, 3);
+  assert.equal(restored.settings.path, 'record');
+  assert.deepEqual(restored.batches, recorded.batches);
+  assert.deepEqual(restored.stockKnown, ['water']);
+  assert.deepEqual(freshState().stockKnown, []);
+});
